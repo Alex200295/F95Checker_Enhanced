@@ -2,6 +2,20 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.4
+
+### Ajouté :
+- **What's new & progress** (Ren'Py, clic droit) : la part de l'histoire que tu as lue, d'après l'enregistrement par Ren'Py des répliques vues (rien n'est exécuté), y compris si tu joues dans une autre langue ou si le développeur a recompilé son jeu ; ce que la dernière mise à jour a ajouté (répliques, mots, temps de lecture, scènes, où ça commence) et la save d'où reprendre. L'Import Update l'affiche à la fin. En jeu, une notice à la première nouvelle réplique (Settings > New content notice)
+- **Walkthrough** pour chaque jeu Ren'Py avec les cheats activés : ce que change chaque choix (points, drapeaux, route), lu dans les scripts du jeu. Passif (après le choix, par défaut) ou Indices (à côté de chaque choix), Settings > Walkthrough. Marche aussi dans les jeux traduits (choix repérés par leur position). Retiré avec les cheats
+- **Saves...** (Ren'Py, clic droit) : chaque save des deux endroits où Ren'Py les range, avec son image, son nom, sa date, la version du jeu, le temps de jeu et sa position dans l'histoire (label, fichier, ligne). Épingler (copie gardée par F95Checker, restaurée en un clic ; la save remplacée est épinglée d'abord), récupérer les saves d'un dossier d'une ancienne version, tout exporter en zip, supprimer (corbeille)
+- **Gallery...** (Ren'Py, clic droit) : les scènes, images et vidéos du jeu hors du jeu, archives .rpa comprises (tailles lues dans l'en-tête des fichiers : les grosses archives sont listées en quelques secondes). Scènes / toutes les images / vidéos / favoris, grande vue avec ← / →, diaporama, vidéos dans ton lecteur. Masquée quand l'écran sage est actif
+- Onglet Status : lignes Story (progression), Walkthrough, Saves et Gallery
+- Le premier scan local après cette mise à jour lit une fois les scripts de chaque jeu Ren'Py (une à deux secondes par jeu) ; les suivants sautent les jeux qui n'ont pas changé. Les archives chiffrées ou maison ne sont pas lisibles : ces jeux n'ont ni progression ni walkthrough
+
+### Corrigé :
+- Fiche de triche : un script compilé contenant un certain type d'objet pouvait interrompre la lecture des variables d'un jeu
+- Les archives .rpa réemballées par certains outils tiers étaient ignorées (fiche de triche, scripts jouet, HD & 60 fps, images 3D)
+
 ## 11.2.1.3
 
 ### Ajouté :

@@ -129,6 +129,17 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
   menu* pour un jeu.
 - **Unlock gallery & replays** (clic droit) : chaque image de la galerie et chaque replay compte comme « déjà vu ».
   *Lock* remet comme avant.
+- **What's new & progress** (clic droit) : la part de l'histoire que tu as lue (d'après l'enregistrement de Ren'Py
+  lui-même), et ce que la dernière mise à jour a ajouté : répliques, mots, temps de lecture, scènes, et la save d'où
+  reprendre. En jeu, une notice montre où commence le nouveau contenu (Settings → *New content notice*).
+- **Walkthrough** (jeux avec les cheats activés) : ce que change chaque choix (points, drapeaux, route), lu dans les
+  scripts. *Passive* l'affiche après ton choix, *Hints* à côté de chaque choix (Settings → *Walkthrough*). Retiré avec
+  les cheats.
+- **Saves...** (clic droit) : chaque save avec son image, sa date, sa version, son temps de jeu et sa position dans
+  l'histoire. *Pin* en garde une copie dans F95Checker (restaurable à tout moment), récupérer les saves d'un dossier
+  d'une ancienne version, exporter, supprimer.
+- **Gallery...** (clic droit) : les scènes, images et vidéos du jeu hors du jeu, archives comprises : grande vue,
+  ← / →, diaporama, favoris. Masquée quand l'écran sage est actif.
 - **Préférences Ren'Py** (Settings) : passer aussi le texte non lu, **retour arrière et avance rapide toujours
   permis**, vitesse d'avance auto, volumes, mode fenêtre — appliqués une fois à chaque jeu Ren'Py (seulement là où le jeu
   est encore à sa valeur de départ).

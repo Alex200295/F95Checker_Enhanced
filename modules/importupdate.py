@@ -399,7 +399,15 @@ def _rename(plan: Plan) -> tuple[pathlib.Path, str]:
 async def run_import(plan: Plan, job: Job):
     game = plan.game
     loop = asyncio.get_running_loop()
+    started = int(time.time())
     try:
+        if installdate.engine_now(game) == "Ren'Py":
+            try:                                        # never stops the update: only "What's new" would be missing
+                from modules import storyindex
+                job.phase = "Reading the story of the version installed now (to show what's new)..."
+                await loop.run_in_executor(None, storyindex.ensure_index, game)
+            except Exception:
+                _log(error.traceback())
         summary = await loop.run_in_executor(None, _install, plan, job)
         job.phase = "Finishing..."
         new_exe, rename_msg = await loop.run_in_executor(None, _rename, plan)
@@ -433,6 +441,14 @@ async def run_import(plan: Plan, job: Job):
                                "no longer has were kept (as when extracting over it by hand)."
         try:
             await installdate.scan_library(game, manual=False)
+        except Exception:
+            _log(error.traceback())
+        try:
+            from modules import storyindex
+            report = (storyindex.load_index(game.id) or {}).get("whatsnew")
+            if report and report.get("date", 0) >= started:
+                job.result += (f"\n\nWhat's new: {report['lines']:,} lines, {report['words']:,} words (about {report['minutes']} min "
+                               "of reading). Right click > What's new: the scenes and the save to resume from.")
         except Exception:
             _log(error.traceback())
         try:

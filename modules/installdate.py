@@ -77,6 +77,8 @@ EXCLUDED_FILES = {
     "zz_f95checker_prefs.rpy", "zz_f95checker_prefs.rpyc", "zz_f95checker_unlock.rpy", "zz_f95checker_unlock.rpyc",
     "zz_f95checker_cheatmenu.rpy", "zz_f95checker_cheatmenu.rpyc", "zz_f95checker_oversample.rpy", "zz_f95checker_oversample.rpyc",
     "zz_f95checker_depth.rpy", "zz_f95checker_depth.rpyc",
+    "zz_f95checker_whatsnew.rpy", "zz_f95checker_whatsnew.rpyc",
+    "zz_f95checker_walkthrough.rpy", "zz_f95checker_walkthrough.rpyc",
     "_f95checker_remaster.json",
     "dlss5_settings.rpy", "dlss5_settings.rpyc", "_f95dlss5.json",
     "dxgi.dll", "dxgi.dll.off", "reshade.ini", "reshadepreset.ini", "nvngx_dlss.dll", "nvngx_dlssnr.dll",
@@ -831,6 +833,12 @@ async def scan_library(*games: Game, manual=True, reserved=False):
                 await loop.run_in_executor(None, cheatsheet.refresh_menu_if_needed, game)
             except Exception as exc:
                 _log(f"'{game.name}': in-game cheat menu not refreshed: {exc}")
+            if local_engine(game) == "Ren'Py":
+                try:
+                    from modules import storyindex
+                    await loop.run_in_executor(None, storyindex.refresh, game)
+                except Exception as exc:
+                    _log(f"'{game.name}': story index not refreshed: {exc}")
             try:
                 from modules import depth
                 root = depth.game_root(game)
@@ -1301,6 +1309,8 @@ def prefs() -> dict:
         _prefs.setdefault("jdownloader", False)
         _prefs.setdefault("cheats_default", True)
         _prefs.setdefault("cheatmenu_default", True)
+        _prefs.setdefault("whatsnew_banner", True)
+        _prefs.setdefault("walkthrough", "passive")
     return _prefs
 
 
@@ -1856,7 +1866,22 @@ def toggle_cheats(game: Game):
     if info is not None and exe is not None:
         info["engine"], info["cheats"] = detect_engine(exe)
         save_local_info()
+    try:
+        from modules import storyindex
+        if storyindex.load_index(game.id) is not None:
+            storyindex.write_ingame_files(game)             # walkthrough added / removed with the cheats
+            if path.is_file() and storyindex.walkthrough_enabled(game):
+                message += f"\nWalkthrough ({storyindex.walkthrough_mode()}) on too: what each choice changes."
+        else:
+            async_thread.run(_refresh_story(game))         # first index: walkthrough written when it is ready
+    except Exception as exc:
+        _log(f"'{game.name}': walkthrough not updated: {exc}")
     utils.push_popup(msgbox.msgbox, "Cheats", message, MsgBox.info)
+
+
+async def _refresh_story(game: Game):
+    from modules import storyindex
+    await asyncio.get_running_loop().run_in_executor(None, storyindex.refresh, game)
 
 
 UNLOCK_FILE = "zz_f95checker_unlock.rpy"
@@ -2065,7 +2090,7 @@ def find_missing_mods(old_folder: pathlib.Path, exe: pathlib.Path) -> list[pathl
         if (current / "renpy").is_dir() and (current / "game").is_dir():
             for name in _listdir(current / "game"):
                 low = name.lower()
-                if os.path.splitext(low)[1] in MOD_EXTS and MOD_RE.search(low) and low not in have and low != CONSOLE_FILE \
+                if os.path.splitext(low)[1] in MOD_EXTS and MOD_RE.search(low) and low not in have and low not in EXCLUDED_FILES \
                         and (current / "game" / name).is_file():
                     found.append(current / "game" / name)
             continue

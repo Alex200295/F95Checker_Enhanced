@@ -69,6 +69,7 @@ from modules import (
     depth,
     discover,
     extras,
+    gallery,
     lock,
     globals,
     icons,
@@ -79,7 +80,9 @@ from modules import (
     remaster,
     rpc_thread,
     rpdl,
+    savesman,
     showcase,
+    storyindex,
     toy,
     utils,
     visuals,
@@ -1911,6 +1914,27 @@ class MainGUI():
             self.draw_hover_text(
                 "Ren'Py's gallery and replay rooms answer \"already seen\" for every scene and image.\n"
                 "One small script file, nothing written in your saves: Lock removes it.",
+                text=None,
+            )
+            if imgui.selectable(f"{icons.book_open_variant} What's new & progress", False)[0]:
+                storyindex.open_popup(game)
+            self.draw_hover_text(
+                "How much of the story you have read, and what the last update added: lines, words,\n"
+                "reading time, scenes, and the save to resume from. Read from the game's scripts, nothing run.",
+                text=None,
+            )
+            if imgui.selectable(f"{icons.content_save_outline} Saves...", False)[0]:
+                savesman.open_popup(game)
+            self.draw_hover_text(
+                "Every save of this game with its picture, date, version and where it is in the story.\n"
+                "Pin (a copy kept by F95Checker), restore, bring the saves of an older version, export, delete.",
+                text=None,
+            )
+            if imgui.selectable(f"{icons.image_multiple_outline} Gallery...", False)[0]:
+                gallery.open_popup(game)
+            self.draw_hover_text(
+                "The scenes, pictures and videos of this game, outside the game (its archives included):\n"
+                "big view, slideshow, favourites. Hidden while the Safe screen is on.",
                 text=None,
             )
             menu_on = cheatsheet.menu_enabled(game)
@@ -4569,6 +4593,8 @@ class MainGUI():
                                                                  "Right click > Disable Cheats on a game keeps it off for that game."),
                     ("cheatmenu_default", "Cheat menu in Ren'Py games:", "Adds the in-game cheat menu (Shift+C) to every Ren'Py game at each scan, new games and versions too.\n"
                                                                        "Right click > Remove in-game cheat menu on a game keeps it off for that game."),
+                    ("whatsnew_banner", "New content notice:", "Ren'Py games: after an update, a notice in the game shows where its new content starts\n"
+                                                              "(once per session, until you have read it). Right click > What's new lists it."),
                     ("hero", "Continue banner:", "Wide banner above the grid with the game of this tab you played last: Play / Details."),
                     ("game_colors", "Game colours:", "Card frame in the main colour of its banner, blurred banner behind the image of the info popup."),
                     ("upscale", "Sharper banners:", "Banners narrower than 1600 px are enlarged once with Real-ESRGAN (graphics card, offline).\n"
@@ -4583,6 +4609,18 @@ class MainGUI():
                         installdate.save_prefs()
                         if key in ("upscale", "game_colors"):
                             visuals.apply_all()
+                        if key == "whatsnew_banner":
+                            storyindex.apply_settings_all()
+                draw_settings_label("Walkthrough:", "Ren'Py games with cheats on: what each choice changes (points, flags, route), read from\n"
+                                    "the game's scripts. Passive: shown after you choose. Hints: next to each choice. Off: none.")
+                modes = list(storyindex.WALKTHROUGH_MODES)
+                imgui.set_next_item_width(right_width * 0.6)
+                changed, value = imgui.combo("###lt_walkthrough", modes.index(storyindex.walkthrough_mode()),
+                                             ["Off", "Passive (after the choice)", "Hints (next to each choice)"])
+                if changed:
+                    p["walkthrough"] = modes[value]
+                    installdate.save_prefs()
+                    storyindex.apply_settings_all()
                 draw_settings_label("Download folders:", "Folders watched for downloaded archives, separated by ; (default: your Downloads folder).")
                 imgui.set_next_item_width(right_width)
                 changed, value = imgui.input_text("###lt_dirs", "; ".join(p.get("watch_dirs") or []), 1000)

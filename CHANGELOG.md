@@ -1,3 +1,17 @@
+## 11.2.1.4
+
+### Added:
+- **What's new & progress** (Ren'Py, right click): how much of the story you have read, read from Ren'Py's own record of the lines you have seen (nothing run), also when you play in another language or when the developer rebuilt the game; what the last update added (new lines, words, reading time, scenes, where it starts) and the save to resume from. Import Update shows it at the end. In the game, a notice at the first new line (Settings > New content notice)
+- **Walkthrough** for every Ren'Py game with cheats on: what each choice changes (points, flags, route), read from the game's scripts. Passive (after the choice, default) or Hints (next to each choice), Settings > Walkthrough. Works in translated games (choices found by position). Removed with the cheats
+- **Saves...** (Ren'Py, right click): every save from both places Ren'Py keeps them, with its picture, name, date, game version, play time and where it is in the story (label, file, line). Pin (a copy kept by F95Checker, restored in one click; the save it replaces is pinned first), bring the saves of an older version folder, export all to a zip, delete (recycle bin)
+- **Gallery...** (Ren'Py, right click): the scenes, pictures and videos of the game outside the game, .rpa archives included (sizes read from the file headers: big archives listed in seconds). Scenes / all pictures / videos / favourites, big view with ← / →, slideshow, videos in your player. Hidden while the Safe screen is on
+- Status tab: Story (progress), Walkthrough, Saves and Gallery rows
+- The first local scan after this update reads the scripts of every Ren'Py game once (a second or two per game); the next scans skip the games that did not change. Encrypted or custom archives cannot be read: these games have no progress and no walkthrough
+
+### Fixed:
+- Cheat sheet: a compiled script holding a certain kind of object (seen in saves) could stop the reading of a game's variables
+- .rpa archives packed again by some third-party tools were ignored (cheat sheet, toy scripts, HD & 60 fps, 3D pictures)
+
 ## 11.2.1.3
 
 ### Added:

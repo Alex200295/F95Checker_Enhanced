@@ -865,6 +865,11 @@ def _status(game: Game) -> dict:
     s["old_mods"] = installdate.outdated_mods_of(game)
     s["crash"] = _crash_file(game)
     s["toy"] = toy.toy_display(game) if toy.is_enabled(game.id) else "off"
+    if s["renpy"]:
+        from modules import savesman, storyindex
+        s["story"] = storyindex.progress_text_soon(game)
+        s["walkthrough"] = storyindex.walkthrough_enabled(game)
+        s["saves"] = savesman.count(game)
     _status_cache[game.id] = (now, s)
     return s
 
@@ -941,6 +946,15 @@ def draw_status_tab(gui, game: Game):
         act("Lock" if s["unlock"] else "Unlock", lambda: installdate.toggle_unlock(game), "unlock")
         row("In-game cheat menu", "on (Shift+C in game)" if s["cheatmenu"] else "off", good if s["cheatmenu"] else None)
         act("Remove" if s["cheatmenu"] else "Add", lambda: cheatsheet.toggle_menu(game), "cheatmenu")
+        from modules import gallery, savesman, storyindex
+        row("Walkthrough", f"{storyindex.walkthrough_mode()} (with the cheats)" if s.get("walkthrough") else
+            "off" + ("" if s["cheats"] else " (needs the cheats)"), good if s.get("walkthrough") else None)
+        row("Story", s.get("story") or "not read yet (scan, or open What's new)")
+        act("What's new...", lambda: storyindex.open_popup(game), "story")
+        row("Saves", f"{s.get('saves', 0)} save(s)")
+        act("Open...", lambda: savesman.open_popup(game), "saves")
+        row("Gallery", "pictures and videos of the game")
+        act("Open...", lambda: gallery.open_popup(game), "gallery")
         row("HD & 60 fps", f"{s['remaster']} file(s) added" if s["remaster"] else "not used", good if s["remaster"] else None)
         act("Open...", lambda: remaster.open_popup(game), "remaster")
         row("3D & living pictures", f"{s['depth']} depth map(s), Shift+P in the game" if s["depth"] else "not used", good if s["depth"] else None)

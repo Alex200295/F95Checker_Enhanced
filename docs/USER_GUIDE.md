@@ -118,6 +118,15 @@ All of them only add small files to the game's `game` folder and can be removed.
 - **In-game cheat menu** (on by default): in the game, **Shift+C** opens a menu with -10 / -1 / +1 / +10 / MAX buttons and
   switches for every variable. Rewritten after each update. Right click → *Remove in-game cheat menu* for one game.
 - **Unlock gallery & replays** (right click): every gallery picture and replay is "already seen". *Lock* puts it back.
+- **What's new & progress** (right click): how much of the story you have read (from Ren'Py's own record), and what
+  the last update added: new lines, words, reading time, scenes, and the save to resume from. In the game, a notice
+  shows where the new content starts (Settings → *New content notice*).
+- **Walkthrough** (games with cheats on): what each choice changes (points, flags, route), read from the scripts.
+  *Passive* shows it after you choose, *Hints* next to each choice (Settings → *Walkthrough*). Removed with the cheats.
+- **Saves...** (right click): every save with its picture, date, version, play time and where it is in the story.
+  *Pin* keeps a copy in F95Checker (restore it any time), bring the saves of an older version folder, export, delete.
+- **Gallery...** (right click): the scenes, pictures and videos of the game outside the game, archives included:
+  big view, ← / →, slideshow, favourites. Hidden while the Safe screen is on.
 - **Ren'Py preferences** (Settings): skip unread text, **always allow rollback and skipping**, auto-forward speed,
   volumes, window mode — applied once to every Ren'Py game (only where the game is still at its default).
 - **What went wrong?**: opens by itself when a game launched from F95Checker closes on an error, or right click → *What

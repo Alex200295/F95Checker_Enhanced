@@ -176,8 +176,7 @@ def _walk(tree):
         seen.add(id(obj))
         if isinstance(obj, _Stub):
             yield obj
-            stack.extend(obj.__dict__.values())
-            stack.extend(getattr(obj, "_args", ()) or ())
+            stack.extend(obj.__dict__.values())        # "_args" included: its items are reached through it
         elif isinstance(obj, (list, tuple, set, frozenset)):
             stack.extend(obj)
         elif isinstance(obj, dict):
@@ -313,10 +312,10 @@ class Sheet:
     unreadable: int = 0              # compiled scripts that could not be read
 
 
-def scan_game_dir(game_dir: pathlib.Path) -> Sheet:
-    """Blocking. Variables of a Ren'Py game (its game/ folder)."""
-    found: dict[str, Var] = {}
-    sources: dict[str, bytes | str] = {}            # script path (relative, no extension) -> best source
+def script_sources(game_dir: pathlib.Path) -> dict[str, tuple]:
+    """Blocking. Every script of a Ren'Py game: {path relative to game/, no extension: (kind, where)}, the compiled
+    one preferred, loose files before archives (as in Ren'Py), translations (tl/) left out. Read with read_source()."""
+    sources: dict[str, tuple] = {}
     archives = []
     for current, dirs, files in os.walk(game_dir):
         dirs[:] = [d for d in dirs if d.lower() not in ("cache", "saves", "tl", "__pycache__")]
@@ -339,23 +338,33 @@ def scan_game_dir(game_dir: pathlib.Path) -> Sheet:
                 sources[name[:-4]] = ("rpa-rpy", (archive, entry))
             elif low.endswith(".rpyc") and (name[:-5] not in sources or sources[name[:-5]][0] == "rpa-rpy"):
                 sources[name[:-5]] = ("rpa-rpyc", (archive, entry))   # loose files win (as in Ren'Py)
+    return sources
+
+
+def read_source(kind: str, where) -> bytes | str:
+    """Content of one entry of script_sources(): text for .rpy, bytes for .rpyc. OSError if unreadable."""
+    if kind == "rpy":
+        return where.read_text(encoding="utf-8", errors="replace")
+    if kind == "rpyc":
+        return where.read_bytes()
+    archive, (offset, length, prefix) = where
+    with open(archive, "rb") as f:
+        f.seek(offset)
+        data = prefix + f.read(length - len(prefix))
+    return data.decode("utf-8", "replace") if kind == "rpa-rpy" else data
+
+
+def scan_game_dir(game_dir: pathlib.Path) -> Sheet:
+    """Blocking. Variables of a Ren'Py game (its game/ folder)."""
+    found: dict[str, Var] = {}
     sheet = Sheet([])
-    for kind, where in sources.values():
+    for kind, where in script_sources(game_dir).values():
         try:
-            if kind == "rpy":
-                _from_rpy(found, where.read_text(encoding="utf-8", errors="replace"))
-            elif kind == "rpyc":
-                if not _from_rpyc(found, where.read_bytes()):
-                    sheet.unreadable += 1
-            else:
-                archive, (offset, length, prefix) = where
-                with open(archive, "rb") as f:
-                    f.seek(offset)
-                    data = prefix + f.read(length - len(prefix))
-                if kind == "rpa-rpy":
-                    _from_rpy(found, data.decode("utf-8", "replace"))
-                elif not _from_rpyc(found, data):
-                    sheet.unreadable += 1
+            data = read_source(kind, where)
+            if isinstance(data, str):
+                _from_rpy(found, data)
+            elif not _from_rpyc(found, data):
+                sheet.unreadable += 1
             sheet.scripts += 1
         except OSError as exc:
             _log(f"{where}: {exc}")

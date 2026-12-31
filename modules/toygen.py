@@ -44,6 +44,10 @@ MIN_HZ, MAX_HZ = 0.4, 4.0    # 24..240 strokes per minute
 class _SafeUnpickler(pickle.Unpickler):
     """A .rpa index only contains dicts / lists / tuples / str / bytes / int: refuse any class (no code execution)."""
     def find_class(self, module, name):
+        if (module, name) == ("_codecs", "encode"):         # how Python 3 writes bytes in an old pickle (repacked archives)
+            return lambda text, *_: text.encode("latin-1")
+        if name == "bytes" and module in ("__builtin__", "builtins"):
+            return lambda *_: b""                            # same, for empty bytes
         raise pickle.UnpicklingError(f"refused {module}.{name}")
 
 
