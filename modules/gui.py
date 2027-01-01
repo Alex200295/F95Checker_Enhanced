@@ -73,6 +73,7 @@ from modules import (
     lock,
     globals,
     handsfree,
+    headtrack,
     icons,
     importupdate,
     installdate,
@@ -86,6 +87,7 @@ from modules import (
     storyindex,
     toy,
     utils,
+    videoshop,
     visuals,
     webview,
     wine,
@@ -1038,6 +1040,8 @@ class MainGUI():
                         or pctools.needs_redraw()
                         or remaster.needs_redraw()
                         or depth.needs_redraw()
+                        or headtrack.tracker.trying > time.monotonic()
+                        or videoshop.needs_redraw()
                         or lock.tick(self)
                     )
                     if draw:
@@ -1083,7 +1087,9 @@ class MainGUI():
                             # Tabbar
                             self.draw_tabbar()
                             # Games container
-                            match globals.settings.display_mode.value:
+                            match "shop" if videoshop.active() else globals.settings.display_mode.value:
+                                case "shop":
+                                    videoshop.draw(self)
                                 case DisplayMode.list.value:
                                     self.draw_games_list()
                                 case DisplayMode.grid.value:
@@ -4491,15 +4497,28 @@ class MainGUI():
     def draw_bottombar(self):
         new_display_mode = None
 
+        in_shop = videoshop.active()
         for display_mode in DisplayMode:
-            if globals.settings.display_mode is display_mode:
+            current = globals.settings.display_mode is display_mode and not in_shop
+            if current:
                 imgui.push_style_color(imgui.COLOR_BUTTON, *imgui.style.colors[imgui.COLOR_BUTTON_HOVERED])
             if imgui.button(getattr(icons, display_mode.icon)):
                 new_display_mode = display_mode
                 self.switched_display_mode = True
-            if globals.settings.display_mode is display_mode:
+                videoshop.leave()
+            if current:
                 imgui.pop_style_color()
             imgui.same_line()
+        # Video shop of the 90s: one more view, kept apart from F95Checker's own setting (modules/videoshop.py)
+        if in_shop:
+            imgui.push_style_color(imgui.COLOR_BUTTON, *imgui.style.colors[imgui.COLOR_BUTTON_HOVERED])
+        if imgui.button(f"{icons.video_vintage}###videoshop_button"):
+            videoshop.enter()
+        if in_shop:
+            imgui.pop_style_color()
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Video shop: walk among your games, on shelves by genre")
+        imgui.same_line()
 
         if new_display_mode is not None:
             globals.settings.display_mode = new_display_mode
@@ -4514,7 +4533,7 @@ class MainGUI():
         def setter_extra(_=None):
             self.add_box_valid = len(utils.extract_thread_matches(self.add_box_text)) > 0
             self.recalculate_ids = True
-        if not globals.popup_stack and not any_active_old and (self.input_chars or any(imgui.io.keys_down)):
+        if not globals.popup_stack and not any_active_old and (self.input_chars or any(imgui.io.keys_down)) and not videoshop.holds_keys():
             if imgui.is_key_pressed(glfw.KEY_BACKSPACE):
                 self.add_box_text = self.add_box_text[:-1]
                 setter_extra()
@@ -4800,6 +4819,31 @@ class MainGUI():
                             imgui.set_tooltip("While the toy moves with the animation on screen, a line stays at least this long.\n0 = reading speed only.")
                         c, rp["hf_front"] = imgui.checkbox("Waits when the game is not in front###lt_rp_hf_front", rp["hf_front"])
                         rp_changed |= c
+                        c, rp["film"] = imgui.checkbox("Film mode: Shift+F in the game###lt_rp_film", rp["film"])
+                        rp_changed |= c
+                        if imgui.is_item_hovered():
+                            imgui.set_tooltip("Pick the character of the lead (kind, bold, chaotic) and watch: the game makes the choices itself,\n"
+                                              "from what they change in its script, with a little chance. Never quite the same film twice.\n"
+                                              "No automatic save meanwhile, and you can go back to where the film started.\n"
+                                              "Maps and minigames are left to you: 'your turn'.")
+                    c, rp["window3d"] = imgui.checkbox("3D window with the webcam: Shift+W in the game###lt_rp_window", rp["window3d"])
+                    rp_changed |= c
+                    if imgui.is_item_hovered():
+                        imgui.set_tooltip("The picture follows your head as if the screen was a window. Best in games with 3D & living pictures\n"
+                                          "(right click), a simple relief in the others. Games made with Ren'Py 7.4 or newer.\n"
+                                          "The webcam is on only while you use it. Its pictures stay in memory: nothing is recorded or sent.")
+                    if rp["window3d"]:
+                        imgui.set_next_item_width(right_width * 0.5)
+                        c, value = imgui.slider_float("Movement###lt_rp_window_amp", float(rp["window3d_amp"]), *headtrack.AMPS, format="%.1f %%")
+                        if c:
+                            rp["window3d_amp"] = round(value, 1)
+                            rp_changed = True
+                        headtrack.draw_settings(imgui, right_width)
+                    c, rp["styles"] = imgui.checkbox("Picture styles: Shift+S in the game###lt_rp_styles", rp["styles"])
+                    rp_changed |= c
+                    if imgui.is_item_hovered():
+                        imgui.set_tooltip("Each press changes the look of the picture, live: Cinema, VHS, Comic book, Neon, Film noir, normal.\n"
+                                          "The text and the menus stay as they are. Games made with Ren'Py 7.4 or newer.")
                     for key, label, lo, hi in (("afm_time", "Auto-forward (1 fast .. 40 slow)", 1, 40), ("music", "Music volume %", 0, 100),
                                                ("sound", "Sound volume %", 0, 100), ("voice", "Voice volume %", 0, 100)):
                         keep = rp[key] is None

@@ -1,3 +1,13 @@
+## 11.2.1.11
+
+### Added:
+- **Video shop** of the 90s: one more way to see your library, next to list / grid / kanban (camera button at the bottom left). Walk among your games, in boxes on shelves by genre, the updates on the counter, the last ones played by the entrance. Take a box, turn it over, play. It follows the tabs, filters, sorting and search. The other views are exactly as before
+- **Film mode** in Ren'Py games: **Shift+F**, pick the character of the lead (kind, bold, chaotic), and watch: the game makes the choices itself, from what they change in its script, with a little chance. Never quite the same film twice. The choice is written on screen before it is made, a click on another one wins. No automatic save meanwhile, and you can go back to where the film started
+- **Picture styles** in Ren'Py games: **Shift+S** goes through Cinema, VHS, Comic book, Neon, Film noir and normal, live. Only the picture changes, the text stays sharp. Ren'Py 7.4 or newer
+- **3D window**: **Shift+W** in Ren'Py games, and the picture follows your head, seen by the webcam, as if the screen was a window. Best with the depth maps of 3D & living pictures, a simple relief without. The webcam is on only while you use it, its pictures stay in memory. Ren'Py 7.4 or newer, F95Checker open
+- All four can be turned off in Library tools > Settings > Ren'Py preferences (the shop has its button). Added to your games at the next scan, or at once with Apply to all Ren'Py games now
+- **Generate all**: the scripts already there and kept are counted, and the speed shown is the one of the last 2 minutes
+
 ## 11.2.1.10
 
 ### Added:

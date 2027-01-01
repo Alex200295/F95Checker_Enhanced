@@ -147,6 +147,15 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
   ligne restant le temps de la lire. Arrêt aux choix, attente pendant les menus, les popups, la voix, et quand le jeu n'est pas
   devant. **Maj+Haut / Maj+Bas** : vitesse. Un clic passe à la suite. Tant que le jouet bouge avec l'animation, une ligne reste
   au moins 10 s (réglable). Un petit « Hands-free » en haut à droite indique que le mode est actif ; un clic dessus l'arrête.
+- **Mode film** : en jeu, **Maj+F**, puis *Kind* (gentil), *Bold* (fonceur) ou *Chaotic*. Le texte avance tout seul et les choix aussi,
+  écrits en haut avant d'être faits (clique sur un autre pour décider toi-même). « Your turn » en haut : une carte ou un mini-jeu, à
+  toi de jouer. **Maj+F** encore : changer de caractère, s'arrêter ici, ou s'arrêter et revenir là où le film a commencé. Pas de
+  sauvegarde automatique pendant le film ; les lignes vues comptent comme lues.
+- **Styles d'image** : en jeu, **Maj+S** pour le suivant (Cinema, VHS, Comic book, Neon, Film noir, normal). Chaque jeu garde son
+  style. Ren'Py 7.4 ou plus récent, et pas en même temps que la 3D côte à côte.
+- **Fenêtre 3D** : en jeu, **Maj+W**, tiens-toi droit une seconde, puis bouge la tête. **Maj+W** encore l'arrête, et la webcam avec.
+  F95Checker doit être ouvert : c'est lui qui lit la webcam. Réglages : force, quelle webcam, et *Try the webcam* sans lancer de jeu.
+  Les images de la webcam sont regardées en mémoire sur ton PC, jamais enregistrées ni envoyées.
 - **What went wrong?** : s'ouvre tout seul quand un jeu lancé depuis F95Checker se ferme sur une erreur, ou clic droit →
   *What went wrong?*. Explique l'erreur et propose la correction quand il y en a une (fichiers moteur mélangés, mod
   cassé, script resté de la version précédente, fichiers manquants…).
@@ -207,6 +216,11 @@ ne peut pas être fourni).
 
 ## 9. Bibliothèque
 
+- **Vidéoclub** (bouton caméra en bas à gauche, après liste / grille / kanban) : tes jeux en boîtes, sur des étagères par genre. Marche
+  avec les flèches, ZQSD ou la molette (Maj : plus vite), glisse pour regarder autour, *Go to...* en haut à droite. Clic : prendre une
+  boîte (clique dessus pour la retourner, Échap pour la reposer). Double clic : jouer. Clic droit : le menu habituel. Les onglets, les
+  filtres, le tri et la recherche changent ce qu'il y a sur les étagères ; sors la souris de l'image pour taper une recherche. Un autre
+  bouton d'affichage te ramène à la vue normale.
 - **Diaporama au survol** : laisse la souris sur la carte d'un jeu, ses captures du thread défilent.
 - Étagère **To play** : les jeux mis à jour depuis ta dernière partie (UPDATE) ou installés et jamais lancés (NEW).
 - Bandeau **Continue** : le dernier jeu lancé, avec Play.

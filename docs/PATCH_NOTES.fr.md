@@ -2,6 +2,16 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.11
+
+### Ajouté :
+- **Vidéoclub** des années 90 : une façon de plus de voir ta bibliothèque, à côté de liste / grille / kanban (bouton caméra en bas à gauche). Promène-toi parmi tes jeux, en boîtes sur des étagères par genre, les mises à jour sur le comptoir, les derniers joués près de l'entrée. Prends une boîte, retourne-la, joue. Il suit les onglets, les filtres, le tri et la recherche. Les autres affichages sont exactement comme avant
+- **Mode film** dans les jeux Ren'Py : **Maj+F**, choisis le caractère du héros (Kind gentil, Bold fonceur, Chaotic chaotique) et regarde : le jeu fait les choix lui-même, d'après ce qu'ils changent dans son script, avec un peu de hasard. Jamais tout à fait le même film. Le choix est écrit à l'écran avant d'être fait, un clic sur un autre l'emporte. Pas de sauvegarde automatique pendant ce temps, et tu peux revenir là où le film a commencé
+- **Styles d'image** dans les jeux Ren'Py : **Maj+S** fait défiler Cinema, VHS, Comic book (BD), Neon, Film noir et normal, en direct. Seule l'image change, le texte reste net. Ren'Py 7.4 ou plus récent
+- **Fenêtre 3D** : **Maj+W** dans les jeux Ren'Py, et l'image suit ta tête, vue par la webcam, comme si l'écran était une fenêtre. Plus fort avec les cartes de relief de 3D & images vivantes, un relief simple sans elles. La webcam n'est allumée que pendant que tu t'en sers, ses images restent en mémoire. Ren'Py 7.4 ou plus récent, F95Checker ouvert
+- Tout se désactive dans Library tools > Settings > Ren'Py preferences (le vidéoclub a son bouton). Ajouté à tes jeux au prochain scan, ou tout de suite avec Apply to all Ren'Py games now
+- **Generate all** : les scripts déjà là et gardés sont comptés, et la vitesse affichée est celle des 2 dernières minutes
+
 ## 11.2.1.10
 
 ### Ajouté :

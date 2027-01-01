@@ -133,6 +133,15 @@ All of them only add small files to the game's `game` folder and can be removed.
   staying the time needed to read it. Stops at choices, waits for menus, popups, voices, and when the game is not in front.
   **Shift+Up / Shift+Down**: speed. A click goes to the next line. While the toy moves with the animation, a line stays at least
   10 s (setting). A small "Hands-free" at the top right shows that it is on; click it to stop.
+- **Film mode**: in the game, **Shift+F**, then *Kind*, *Bold* or *Chaotic*. The text goes on by itself and so do the choices, written
+  at the top before they are made (click another one to decide yourself). "Your turn" at the top: a map or a minigame, yours to play.
+  **Shift+F** again: other character, stop here, or stop and go back to where the film started. No automatic save during the film;
+  the lines seen count as read.
+- **Picture styles**: in the game, **Shift+S** for the next one (Cinema, VHS, Comic book, Neon, Film noir, normal). Each game keeps its
+  style. Ren'Py 7.4 or newer, and not together with 3D side by side.
+- **3D window**: in the game, **Shift+W**, sit straight for a second, then move your head. **Shift+W** again stops it, and the webcam
+  with it. F95Checker has to be open: it reads the webcam. Settings: strength, which webcam, and *Try the webcam* without a game.
+  The pictures of the webcam are looked at in memory on your PC, never recorded nor sent.
 - **What went wrong?**: opens by itself when a game launched from F95Checker closes on an error, or right click → *What
   went wrong?*. It explains the error and offers the fix when there is one (mixed engine files, broken mod, a script left
   from the previous version, missing files…).
@@ -189,6 +198,10 @@ your Downloads folder; it is used instead of the Small one (slower; non-commerci
 
 ## 9. Library extras
 
+- **Video shop** (camera button at the bottom left, after list / grid / kanban): your games in boxes, on shelves by genre. Walk with the
+  arrows, WASD or the mouse wheel (Shift: faster), drag to look around, *Go to...* at the top right. Click: take a box (click it to
+  turn it over, Esc to put it back). Double click: play. Right click: the usual menu. Tabs, filters, sorting and search change what is
+  on the shelves; keep the mouse out of the picture to type. Another view button brings you back.
 - **Hover slideshow**: leave the mouse on a game card, its thread screenshots play.
 - **To play** shelf: games updated since you last played (UPDATE) or installed and never launched (NEW).
 - **Continue** banner: the last game you played, with Play.

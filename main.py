@@ -36,8 +36,8 @@ def main():
         from modules import gui
         globals.gui = gui.MainGUI()
 
-        from modules import extras, notification_proc, pctools, rpc_thread, toy, visuals
-        with notification_proc.setup(), rpc_thread.setup(), toy.setup(), pctools.setup(), visuals.setup(), extras.setup():
+        from modules import extras, headtrack, notification_proc, pctools, rpc_thread, toy, visuals
+        with notification_proc.setup(), rpc_thread.setup(), toy.setup(), pctools.setup(), visuals.setup(), extras.setup(), headtrack.setup():
 
             globals.gui.main_loop()
 

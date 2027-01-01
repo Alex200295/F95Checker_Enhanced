@@ -50,9 +50,11 @@ from external import (
 from modules import (
     db,
     globals,
+    filmmode,
     handsfree,
     icons,
     msgbox,
+    picstyles,
     utils,
 )
 
@@ -1770,6 +1772,10 @@ RENPY_PREFS_DEFAULT = {
     "fullscreen": None,         # True / False; None = leave the game's
     "free_rollback": True,      # rollback and skipping always allowed, even where the game turns them off
     **handsfree.DEFAULTS,       # Shift+H: the text goes on by itself
+    **filmmode.DEFAULTS,        # Shift+F: the choices too
+    **picstyles.DEFAULTS,       # Shift+S: cinema, VHS, comic book...
+    "window3d": True,           # Shift+W: the picture follows your head, seen by the webcam (modules/headtrack.py)
+    "window3d_amp": 5.0,
 }
 PREFS_TEMPLATE = """# Added by F95Checker (Library tools > Ren'Py preferences). Delete this file to remove it.
 # Sets your usual preferences once per F95Checker settings version, and only those still at the game's
@@ -1880,6 +1886,13 @@ def renpy_prefs_script() -> str | None:
         parts.append(FREE_ROLLBACK_SCRIPT.lstrip("\n") if not parts else FREE_ROLLBACK_SCRIPT)
     if (reading := handsfree.script(rp)):
         parts.append(reading.lstrip("\n") if not parts else reading)
+        if (film := filmmode.script(rp)):
+            parts.append(film)
+    from modules import headtrack           # not at the top: it reads the settings kept here
+    if (window := headtrack.script(rp)):    # before the styles: they are drawn on what it shows
+        parts.append(window.lstrip("\n") if not parts else window)
+    if (styles := picstyles.script(rp)):
+        parts.append(styles.lstrip("\n") if not parts else styles)
     return "".join(parts) or None
 
 
