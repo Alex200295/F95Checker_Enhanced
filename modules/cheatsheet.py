@@ -530,7 +530,7 @@ def write_menu(game: Game) -> str:
         return f"No variable found in the scripts of {game.name}: nothing to put in the menu."
     try:
         if not (path.is_file() and path.read_text(encoding="utf-8") == content):
-            path.write_text(content, encoding="utf-8")
+            installdate.write_whole(path, content)
             path.with_suffix(".rpyc").unlink(missing_ok=True)
     except OSError as exc:
         return f"Could not write the cheat menu of {game.name}: {exc}"

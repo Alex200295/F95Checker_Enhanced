@@ -20,6 +20,7 @@ funscripts downloaded from the internet drive the toy exactly like generated one
 import concurrent.futures
 import contextlib
 import dataclasses
+import errno
 import io
 import json
 import os
@@ -30,6 +31,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import zlib
 
 VIDEO_EXTS = (".webm", ".ogv", ".mp4", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg", ".mov")
@@ -114,13 +116,21 @@ class Video:
 NEW_TAG = ".f95new"          # a video that HD & 60 fps is making (remaster.py): not one of the game's
 
 
+def is_junk(name: str) -> bool:
+    """Files that Macs leave next to the real ones ("._sex1.webm", a __MACOSX folder in a .zip): no picture, no video inside."""
+    parts = name.replace("\\", "/").split("/")
+    return parts[-1].startswith("._") or any(part.lower() == "__macosx" for part in parts[:-1])
+
+
 def list_videos(game_dir: pathlib.Path) -> list[Video]:
     """Every animation of a Ren'Py game: loose in game/ and inside its .rpa archives. Loose files win (Ren'Py does the same)."""
     videos: dict[str, Video] = {}
     archives = []
     for cur, dirs, files in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d.lower() not in ("cache", "saves", "__pycache__", "toy_scripts")]
+        dirs[:] = [d for d in dirs if d.lower() not in ("cache", "saves", "__pycache__", "toy_scripts", "__macosx")]
         for name in files:
+            if is_junk(name):
+                continue
             full = pathlib.Path(cur) / name
             low = name.lower()
             if low.endswith(VIDEO_EXTS) and NEW_TAG not in low:
@@ -135,7 +145,7 @@ def list_videos(game_dir: pathlib.Path) -> list[Video]:
     for archive in sorted(archives):
         for name, entry in rpa_index(archive).items():
             key = name.lower()
-            if key.endswith(VIDEO_EXTS) and key not in videos:
+            if key.endswith(VIDEO_EXTS) and key not in videos and not is_junk(key):
                 videos[key] = Video(key, archive, entry, entry[1])
     return sorted(videos.values(), key=lambda v: v.key)
 
@@ -277,6 +287,27 @@ def vp9_light(packet: bytes) -> bytes:
     return bytes(data)
 
 
+class NoPicture(ValueError):
+    """Nothing to follow in this file: empty, cut before its first picture, or sound only. Trying again is useless."""
+
+
+def _shown(container, stream):
+    """(pts, frame) of a video, as ffmpeg gives them."""
+    import av
+    last = None
+    for packet in container.demux(stream):
+        if not packet.size and packet.pts is not None:   # Theora (.ogv): "same picture again". ffmpeg itself refuses it
+            if last is not None:
+                yield packet.pts, last
+            continue
+        try:
+            frames = stream.codec_context.decode(packet)
+        except av.error.InvalidDataError:                # a damaged picture: the others are still good
+            continue
+        for last in frames:
+            yield last.pts, last
+
+
 # NVIDIA's own decoders: they also make the pictures smaller, so only tiny ones come back from the graphics card
 CUVID = {"vp9": "vp9_cuvid", "vp8": "vp8_cuvid", "h264": "h264_cuvid", "hevc": "hevc_cuvid", "av1": "av1_cuvid",
          "libdav1d": "av1_cuvid", "libvpx-vp9": "vp9_cuvid", "mpeg4": "mpeg4_cuvid"}
@@ -316,16 +347,14 @@ def _pictures(container, stream, threads: int, device: str):
             yield last_sent, last       # VP9 with hidden pictures: the very last one never comes out (measured on an
         return                          # RTX 3060). The one before stands in for it: the length stays exact
     if device:
-        for frame in container.decode(stream):
-            yield frame.pts, frame
+        yield from _shown(container, stream)
         return
     stream.thread_type = "AUTO"
     if threads:
         context.thread_count = threads
     if name != "vp9":
         context.options = {**context.options, "skip_loop_filter": "all"}       # the same filter, in the other formats
-        for frame in container.decode(stream):
-            yield frame.pts, frame
+        yield from _shown(container, stream)
         return
     for packet in container.demux(stream):
         if packet.size:
@@ -363,7 +392,13 @@ def _decode_av(source, threads: int = 0, device: str = ""):
     if device and device != "cuvid":
         from av.codec.hwaccel import HWAccel
         extra["hwaccel"] = HWAccel(device, allow_software_fallback=False)
-    with av.open(source, **extra) as container:
+    try:
+        container = av.open(source, **extra)
+    except (av.error.InvalidDataError, av.error.EOFError) as exc:
+        raise NoPicture(f"not a video: {exc.strerror}") from exc
+    with container:
+        if not container.streams.video:
+            raise NoPicture("sound only, no picture")
         stream = container.streams.video[0]
         step = 1 / float(stream.average_rate) if stream.average_rate else 1 / FPS
         tick = float(stream.time_base) if stream.time_base else 0.0
@@ -379,7 +414,7 @@ def _decode_av(source, threads: int = 0, device: str = ""):
             shown, end = frame, max(end, t + step)
         fill(end)
     if not frames:
-        raise ValueError("no frame decoded")
+        raise NoPicture("no picture in the file")
     return np.asarray(frames, dtype=np.float32), int(round(end * 1000))
 
 
@@ -744,16 +779,58 @@ def open_video(video: Video):
             os.unlink(tmp)
 
 
-def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "", threads: int = 0, gpu: bool = True) -> pathlib.Path:
-    """Analyse one video and write its .funscript in out_dir. Returns the script path."""
-    out_dir.mkdir(parents=True, exist_ok=True)
+def disk_full(exc: BaseException) -> bool:
+    return isinstance(exc, OSError) and (exc.errno in (errno.ENOSPC, errno.EDQUOT) or getattr(exc, "winerror", None) in (39, 112))
+
+
+def _write(target: pathlib.Path, text: str, no_room=None):
+    """no_room(): called while the drive is full, waits a little; False = give up."""
+    tmp = target.with_suffix(".tmp")
+    tries = 0
+    while True:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)
+            return
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            if disk_full(exc):
+                if no_room is None or not no_room():
+                    raise
+            elif isinstance(exc, PermissionError) and tries < 20:      # an antivirus reads the new file
+                tries += 1
+                time.sleep(0.1)
+            else:
+                raise
+
+
+UNREADABLE = "no_picture.json"   # {script name: [size of the file, DECODER]}: files without a picture, not tried again
+DECODER = 2                      # + 1 when more files can be read: those are tried again
+_unreadable_lock = threading.Lock()
+
+
+def unreadable(out_dir: pathlib.Path) -> dict[str, list[int]]:
+    with contextlib.suppress(OSError, ValueError):
+        data = json.loads((out_dir / UNREADABLE).read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "", threads: int = 0, gpu: bool = True, no_room=None) -> pathlib.Path:
+    """Analyse one video and write its .funscript in out_dir. Returns the script path. no_room: see _write()."""
     target = out_dir / script_name(video.key)
-    with open_video(video) as source:
-        frames, length_ms = decode(source, ffmpeg, threads, gpu)
+    try:
+        with open_video(video) as source:
+            frames, length_ms = decode(source, ffmpeg, threads, gpu)
+    except NoPicture:
+        with _unreadable_lock, contextlib.suppress(OSError):
+            _write(out_dir / UNREADABLE, json.dumps({**unreadable(out_dir), target.name: [video.size, DECODER]}))
+        raise
     result = analyze(frames, length_ms)
-    tmp_target = target.with_suffix(".tmp")
-    tmp_target.write_text(json.dumps(to_funscript(result, video.key)), encoding="utf-8")
-    os.replace(tmp_target, target)
+    _write(target, json.dumps(to_funscript(result, video.key)), no_room)
     return target
 
 
@@ -799,9 +876,20 @@ def load_script(path: pathlib.Path) -> Script | None:
 def to_make(videos: list[Video], out_dir: pathlib.Path) -> list[Video]:
     """Animations without a script yet, or whose script was made by an older version."""
     todo = []
+    bad = unreadable(out_dir)
     for video in videos:
         path = out_dir / script_name(video.key)
         script = load_script(path) if path.is_file() else None
-        if script is None or script.outdated:
+        if (script is None or script.outdated) and not _no_picture(video, bad):
             todo.append(video)
     return todo
+
+
+def _no_picture(video: Video, bad: dict) -> bool:
+    return bad.get(script_name(video.key)) == [video.size, DECODER]
+
+
+def without_picture(videos: list[Video], out_dir: pathlib.Path) -> int:
+    """How many of these files are known to have no picture."""
+    bad = unreadable(out_dir)
+    return sum(_no_picture(video, bad) for video in videos) if bad else 0

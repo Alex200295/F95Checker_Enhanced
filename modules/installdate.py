@@ -21,6 +21,7 @@ Runs automatically after each full Refresh, and manually from Settings > Manage 
 Install dates (Detect) or right click > Detect Install Date.
 """
 import asyncio
+import collections
 import contextlib
 import dataclasses
 import json
@@ -119,6 +120,12 @@ _SEPARATORS = re.compile(r"[\s_\.\-\+\[\]\(\)\{\},;!'’&:~]+")
 _VERSION_TOKEN = re.compile(r"^(v|ver|ep|ch|s|part)?\d+[a-z]?$", re.IGNORECASE)
 # The version may be stuck to the name (Game0.3.5-pc): never read from its middle (3.5)
 _VERSION_IN_TEXT = re.compile(r"(?<!\d)(?<!\d[a-z.])v?\.?(\d+(?:\.\d+){1,3}[a-z]?)(?![a-z0-9])", re.IGNORECASE)
+# A folder named after a version only ("v0.700", "Ep.1 v0.4.0", "v1.6 + 5 DLCs", "Build_2024.04.11")
+_BARE_VERSION = re.compile(
+    r"^(?:(?:ver|version|build|ep|episode|ch|chap|chapter|season|part|act|book|update|release|v|s)[ ._-]*\d+[a-z]?[ ._-]+)?"
+    r"(?:ver|version|build|ep|episode|ch|chap|chapter|season|part|act|book|update|release|v|s)?[ ._-]*\d+(?:\.\d+)+(?!\d)",
+    re.IGNORECASE,
+)
 _PLATFORM_TOKENS = {
     "pc", "win", "win64", "windows", "linux", "lin", "mac", "osx", "android", "x64", "x86",
     "steam", "market", "patreon", "public", "elite",
@@ -166,6 +173,16 @@ def folder_key(name: str) -> str:
                 cut = i - 1
             break
     return compact(" ".join(tokens[:cut]))
+
+
+def folder_title(path: pathlib.Path) -> str:
+    """Name of a game folder, with the folder above it when its own name is only a version: "Hail Dicktator\\v0.100.1"
+    -> "Hail Dicktator v0.100.1". Without it, every game sorted that way looks like a version of all the others."""
+    names = [path.name]
+    while _BARE_VERSION.match(_DATE_PREFIX.sub("", names[0])) and path.parent.name:
+        path = path.parent
+        names.insert(0, path.name)
+    return " ".join(names)
 
 
 def similarity(a: str, b: str) -> float:
@@ -401,11 +418,17 @@ class LibFolder:
     depth: int
     key: str
     version: tuple[int, ...]
+    title: str = ""
 
 
 class Library:
-    def __init__(self, roots: list[pathlib.Path]):
+    def __init__(self, roots: list[pathlib.Path], games=()):
         self.roots = roots
+        # Executables that several games point to, before anything is changed
+        base, used = _exe_dir() if games else None, collections.Counter()
+        for game in games:
+            used.update({os.path.normcase(str(path)) for executable in game.executables if (path := _abs_exe(executable, base)) is not None})
+        self.shared = {exe for exe, count in used.items() if count > 1}
         self.folders: list[LibFolder] = []
         self.by_name: dict[str, list[LibFolder]] = {}
         for root in roots:
@@ -432,9 +455,16 @@ class Library:
         return dirs
 
     def _add(self, path: pathlib.Path, depth: int):
-        folder = LibFolder(path, depth, folder_key(path.name), version_tuple(path.name))
+        title = self.title(path)
+        folder = LibFolder(path, depth, folder_key(title), version_tuple(path.name), title)
         self.folders.append(folder)
         self.by_name.setdefault(path.name.lower(), []).append(folder)
+
+    def title(self, path: pathlib.Path) -> str:
+        """folder_title(), "" for a version folder directly in a library folder ("D:\\Games\\v0.5"): nobody knows whose it is."""
+        if _BARE_VERSION.match(_DATE_PREFIX.sub("", path.name)) and self.is_root(path.parent):
+            return ""
+        return folder_title(path)
 
     def owner(self, exe: pathlib.Path) -> LibFolder | None:
         """Deepest library folder containing exe."""
@@ -516,7 +546,7 @@ def pick_executable(folder: pathlib.Path, game_name: str) -> pathlib.Path | None
             if any(word in low for word in EXE_EXCLUDED_WORDS):
                 continue
             path = pathlib.Path(current, file)
-            score = max(name_score(stem, game_name), name_score(folder.name, game_name) * 0.5) - 0.3 * depth
+            score = max(name_score(stem, game_name), name_score(folder_title(folder), game_name) * 0.5) - 0.3 * depth
             if re.search(r"(-32|32bit|x86|_32)$", low):
                 score -= 0.4  # Ren'Py ships Game.exe + Game-32.exe: prefer 64-bit
             if low in ("game", "nw", "start", "play"):
@@ -546,6 +576,8 @@ class Resolution:
     executable: pathlib.Path | None = None   # Main executable (absolute)
     target: pathlib.Path | None = None       # Folder (or single file) to probe for the install date
     how: str = ""                            # ok / relocated / found / newer
+    wrong: str = ""                          # Folder of another game the executable pointed to (fixed)...
+    wrong_exe: pathlib.Path | None = None    # ...and that executable
     old_folders: list[tuple[pathlib.Path, str]] = dataclasses.field(default_factory=list)  # (folder, "old" / "duplicate")
 
 
@@ -578,9 +610,30 @@ def _target_of(exe: pathlib.Path, game_name: str, lib: Library) -> pathlib.Path:
     owner = lib.owner(exe)
     if owner is None or lib.is_root(owner.path):
         return exe.parent if not lib.is_root(exe.parent) else exe
-    if owner.path == exe.parent and name_score(owner.path.name, game_name) < 0.5 and not _own_folder(exe):
+    if owner.path == exe.parent and name_score(owner.title or owner.path.name, game_name) < 0.5 and not _own_folder(exe):
         return exe  # Single .exe directly inside a category folder ("ANIME\Game-1.0.exe")
     return owner.path
+
+
+def _other_game(title: str, game: Game) -> Game | None:
+    """Another game of the library this folder belongs to, by its name. None when it looks like this game's too."""
+    if not title or name_score(title, game.name) >= 0.5:
+        return None
+    for other in list(globals.games.values()):
+        if other.id != game.id and name_score(title, other.name) >= 0.9:
+            return other
+    return None
+
+
+def _misplaced(game: Game, exe: pathlib.Path, lib: Library) -> str:
+    """The executable is in the "<other game>\\v0.700" folder of another game while this game has its own folder: the scan
+    did that up to 11.2.1.11. Gives the wrong folder's name."""
+    owner = lib.owner(exe)
+    if owner is None or not owner.title or owner.title == owner.path.name or name_score(owner.title, game.name) >= 0.5:
+        return ""
+    if os.path.normcase(str(exe)) not in lib.shared and _other_game(owner.title, game) is None:
+        return ""
+    return owner.path.name if any(name_score(folder.title, game.name) >= NAME_MATCH_THRESHOLD for folder in lib.folders) else ""
 
 
 def resolve(game: Game, lib: Library, base: pathlib.Path | None) -> Resolution:
@@ -590,12 +643,16 @@ def resolve(game: Game, lib: Library, base: pathlib.Path | None) -> Resolution:
         path = _abs_exe(executable, base)
         try:
             if path is not None and path.is_file():
-                res.executable, res.how = path, "ok"
+                res.wrong = _misplaced(game, path, lib)
+                if not res.wrong:
+                    res.executable, res.how = path, "ok"
+                else:
+                    res.wrong_exe = path
                 break
         except OSError:
             pass
     # 2. Folder moved / renamed: relocate by old path
-    if res.executable is None:
+    if res.executable is None and not res.wrong:
         for executable in game.executables:
             if not utils.is_uri(executable):
                 found = _relocate(executable, lib)
@@ -604,7 +661,7 @@ def resolve(game: Game, lib: Library, base: pathlib.Path | None) -> Resolution:
                     break
     # 3. Find the folder by name (or acronym), newest version on ties
     if res.executable is None:
-        scored = [(name_score(folder.path.name, game.name), folder) for folder in lib.folders]
+        scored = [(name_score(folder.title, game.name), folder) for folder in lib.folders]
         scored = [(score, folder) for score, folder in scored if score >= NAME_MATCH_THRESHOLD]
         if scored:
             top = max(score for score, _ in scored)
@@ -618,12 +675,20 @@ def resolve(game: Game, lib: Library, base: pathlib.Path | None) -> Resolution:
     res.target = _target_of(res.executable, game.name, lib)
     # 4. Newer version of the SAME folder elsewhere (same name without version, higher version)
     if res.target.is_dir():
-        current_key, current_version = folder_key(res.target.name), version_tuple(res.target.name)
+        current_key, current_version = folder_key(lib.title(res.target)), version_tuple(res.target.name)
+        if not current_version and game.installed != game.version:
+            # No version in the name of the folder in use: only the one of the latest update, not ticked as installed yet
+            current_version = version_tuple(game.version)[:-1]
+            wanted = version_tuple(game.version)
+        else:
+            wanted = ()
         if current_key and current_version:
             newer = [
                 folder for folder in lib.folders
                 if folder.key == current_key and folder.version and folder.version > current_version
-                and not _same_path(folder.path, res.target)
+                and (not wanted or folder.version == wanted)
+                and not _same_path(folder.path, res.target) and not _related(folder.path, res.target)
+                and _other_game(folder.title, game) is None
             ]
             if newer:
                 folder = max(newer, key=lambda f: f.version)
@@ -646,7 +711,7 @@ def find_old_versions(res: Resolution, lib: Library) -> list[tuple[pathlib.Path,
     if res.executable is None or res.target is None or not res.target.is_dir():
         return []
     found = []
-    key, version = folder_key(res.target.name), version_tuple(res.target.name)
+    key, version = folder_key(lib.title(res.target)), version_tuple(res.target.name)
     if key and version:
         for folder in lib.folders:
             if folder.key == key and folder.version and folder.version <= version and not _related(folder.path, res.target):
@@ -658,12 +723,12 @@ def find_old_versions(res: Resolution, lib: Library) -> list[tuple[pathlib.Path,
         parts = ()
     chain = [res.target] + [res.target.joinpath(*parts[:i + 1]) for i in range(len(parts))]
     for parent, current in zip(chain, chain[1:]):
-        key, version = folder_key(current.name), version_tuple(current.name)
+        key, version = folder_key(folder_title(current)), version_tuple(current.name)
         if not (key and version):
             continue
         for sibling in Library._subdirs(parent):
             sibling_version = version_tuple(sibling.name)
-            if sibling != current and folder_key(sibling.name) == key and sibling_version and sibling_version < version:
+            if sibling != current and folder_key(folder_title(sibling)) == key and sibling_version and sibling_version < version:
                 found.append((sibling, "old"))
     return found
 
@@ -783,6 +848,25 @@ class ScanReport:
         )
 
 
+async def _leave_wrong_folder(game: Game, res: Resolution):
+    """Takes back what the scan noted about a game while it pointed to the folder of another one: dates and toy scripts."""
+    _log(f"'{game.name}': {res.wrong_exe} was another game's, back to {res.executable}")
+    wrong = f'{FILES_EVENT}"{res.wrong}")'
+    for event in [e for e in game.timeline_events if e.type == TimelineEventType.GameInstalled and e.arguments
+                  and str(e.arguments[0]).endswith(wrong)]:
+        await db.connection.execute("""
+            DELETE FROM timeline_events
+            WHERE game_id=? AND type=? AND timestamp=?
+        """, (game.id, db.py_to_sql(TimelineEventType.GameInstalled), event.timestamp.value))
+        game.timeline_events.remove(event)
+    try:
+        from modules import toy  # toy imports this module
+        await asyncio.get_running_loop().run_in_executor(
+            None, toy.forget_scripts, game.id, res.wrong_exe.parent / "game", res.executable.parent / "game")
+    except Exception as exc:
+        _log(f"'{game.name}': scripts of the other game not removed: {exc}")
+
+
 async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual: bool, report: ScanReport):
     loop = asyncio.get_running_loop()
     res = await loop.run_in_executor(None, resolve, game, lib, base)
@@ -800,6 +884,8 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
             f"{game.name}: {res.executable}"
         )
         _log(f"'{game.name}': executable {res.how}: {res.executable}")
+    if res.wrong_exe is not None:
+        await _leave_wrong_folder(game, res)
     for old_folder, kind in res.old_folders:
         report.old_versions.append(OldVersion(game.name, old_folder, res.target, kind))
 
@@ -911,7 +997,7 @@ async def scan_library(*games: Game, manual=True, reserved=False):
     games = list(games or globals.games.values())
     base = _exe_dir()
     loop = asyncio.get_running_loop()
-    lib = await loop.run_in_executor(None, Library, library_roots(globals.games.values()))
+    lib = await loop.run_in_executor(None, Library, library_roots(globals.games.values()), list(globals.games.values()))
     if manual:
         globals.refresh_total = max(1, len(games))
         globals.refresh_progress = 0
@@ -1072,6 +1158,14 @@ def _in_use_by(path: pathlib.Path, ignore: Game = None) -> str | None:
     return None
 
 
+def _looks_like_another(old: OldVersion) -> str | None:
+    """Second safety: the folder has the name of another game of the library, not of the one it is an older version of."""
+    title = folder_title(old.path)
+    if name_score(title, old.game) >= 0.5 or name_score(title, folder_title(old.kept)) >= 0.5:
+        return None
+    return next((game.name for game in globals.games.values() if name_score(title, game.name) >= 0.9), None)
+
+
 def backup_saves(old: OldVersion) -> pathlib.Path | None:
     """Copies the save folders found inside an old version to <F95Checker data>/saves_backup. None if there are none."""
     save_dirs = []
@@ -1135,6 +1229,9 @@ async def delete_old_versions(items: list[OldVersion], permanent: bool, owners: 
             owner = owners.get(str(old.path))
             if user := _in_use_by(old.path, ignore=owner):
                 failed.append(f"{old}: still used by '{user}', not deleted")
+                continue
+            if other := _looks_like_another(old):
+                failed.append(f"{old}: looks like '{other}', not like an older version of '{old.game}', not deleted")
                 continue
             if any(_same_path(old.path, root) or old.path in root.parents for root in library_roots(globals.games.values())):
                 failed.append(f"{old}: is a library folder, not deleted")
@@ -1256,6 +1353,18 @@ def _load_json(name: str):
         with contextlib.suppress(OSError):
             shutil.copy2(path, path.with_name(name + ".broken"))
         return None
+
+
+def write_whole(path: pathlib.Path, content: str):
+    """A script of F95Checker in a game: all of it or nothing. Half of it (full drive) would keep the game from starting."""
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def _save_json(name: str, data):
@@ -1914,7 +2023,7 @@ def ensure_renpy_prefs(game: Game, content: str | None = "") -> bool:
             return False
         if path.is_file() and path.read_text(encoding="utf-8") == content:
             return False
-        path.write_text(content, encoding="utf-8")
+        write_whole(path, content)
         path.with_suffix(".rpyc").unlink(missing_ok=True)
         return True
     except OSError as exc:
@@ -1937,7 +2046,7 @@ def ensure_default_cheats(game: Game) -> bool:
     if path is None or path.is_file():
         return False
     try:
-        path.write_text(CONSOLE_SCRIPT, encoding="utf-8")
+        write_whole(path, CONSOLE_SCRIPT)
         _log(f"'{game.name}': cheats console added")
         return True
     except OSError as exc:
@@ -1963,7 +2072,7 @@ def toggle_cheats(game: Game):
             save_local_info()
             message = f"Cheats disabled for {game.name}: console script removed."
         else:
-            path.write_text(CONSOLE_SCRIPT, encoding="utf-8")
+            write_whole(path, CONSOLE_SCRIPT)
             if local_info().get(game.id, {}).pop("cheats_off", None):
                 save_local_info()
             message = (
@@ -2037,7 +2146,7 @@ def toggle_unlock(game: Game):
             path.with_suffix(".rpyc").unlink(missing_ok=True)
             message = f"Gallery and replays of {game.name} back to normal (restart the game)."
         else:
-            path.write_text(UNLOCK_SCRIPT, encoding="utf-8")
+            write_whole(path, UNLOCK_SCRIPT)
             message = (f"Gallery and replays of {game.name} unlocked. Restart the game.\n"
                        "Works with Ren'Py's own gallery / replay system (most games). Galleries that use their own\n"
                        "unlock flags stay as they are. Right click > Lock gallery & replays to undo.")

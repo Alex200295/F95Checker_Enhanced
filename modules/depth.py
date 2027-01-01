@@ -567,7 +567,7 @@ def write_script(root: pathlib.Path) -> bool:
     content = script_content()
     if path.is_file() and path.read_text(encoding="utf-8") == content:
         return False
-    path.write_text(content, encoding="utf-8")
+    installdate.write_whole(path, content)
     path.with_suffix(".rpyc").unlink(missing_ok=True)
     return True
 

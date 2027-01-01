@@ -220,15 +220,18 @@ def older_versions(game: Game) -> list[pathlib.Path]:
     if game_dir is None:
         return []
     root = game_dir.parent
-    key = installdate.folder_key(root.name)
+    def key_of(path: pathlib.Path) -> str:
+        return installdate.folder_key(installdate.folder_title(path))    # "Game\\v0.5": the name is the one above
+
+    key = key_of(root)
     out = []
     levels = [root]
-    if key and installdate.folder_key(root.parent.name) == key:
+    if key and key_of(root.parent) == key:
         levels.append(root.parent)
     for level in levels if key else ():
         with contextlib.suppress(OSError):
             for sibling in level.parent.iterdir():
-                if sibling in levels or not sibling.is_dir() or installdate.folder_key(sibling.name) != key:
+                if sibling in levels or not sibling.is_dir() or key_of(sibling) != key:
                     continue
                 for folder in (sibling, sibling / sibling.name):
                     if folder not in out and any((folder / "game" / "saves").glob("*.save")):

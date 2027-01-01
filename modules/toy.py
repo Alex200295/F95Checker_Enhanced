@@ -1016,6 +1016,25 @@ def script_count(game_id: int) -> int:
     return count
 
 
+def forget_scripts(game_id: int, wrong_dir: pathlib.Path, own_dir: pathlib.Path) -> int:
+    """Scripts generated from the animations of another game (the local scan had mixed up two folders). Yours are kept."""
+    folder = scripts_dir(game_id)
+    if not folder.is_dir() or not wrong_dir.is_dir():
+        return 0
+    names = {toygen.script_name(v.key) for v in toygen.list_videos(wrong_dir)}
+    if own_dir.is_dir():
+        names -= {toygen.script_name(v.key) for v in toygen.list_videos(own_dir)}
+    gone = 0
+    for name in names:
+        script = toygen.load_script(folder / name)
+        if script is not None and script.generated:
+            with contextlib.suppress(OSError):
+                (folder / name).unlink()
+                gone += 1
+    _count_cache.pop(game_id, None)
+    return gone
+
+
 def toy_display(game: Game) -> str:
     """Toy column: what sync this game gets (never blocks the GUI)."""
     native = _native_cache.get(game.id)
@@ -1151,7 +1170,7 @@ def install_hook(game: Game) -> str:
     content = HOOK_TEMPLATE.format(port=globals.rpc_port, game_id=int(game.id))
     try:
         if not path.is_file() or path.read_text(encoding="utf-8") != content:
-            path.write_text(content, encoding="utf-8")
+            installdate.write_whole(path, content)
             path.with_suffix(".rpyc").unlink(missing_ok=True)
         return ""
     except OSError as exc:
@@ -1221,6 +1240,8 @@ class GenJob:
     started: float = 0.0
     listing: bool = False       # still looking for animations: total will grow
     kept: int = 0               # animations that have their script already: left alone
+    no_picture: int = 0         # files that are not animations (empty, sound only...): left out, not failed
+    full_at: float = 0.0        # last time the drive had no room for a script
     errors: collections.Counter = dataclasses.field(default_factory=collections.Counter, repr=False)     # why some failed
     pace: collections.deque = dataclasses.field(default_factory=collections.deque, repr=False)   # (time, done) of the last 2 minutes
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
@@ -1231,6 +1252,28 @@ class GenJob:
         self.pace.append((now, self.done))
         while now - self.pace[0][0] > 120:
             self.pace.popleft()
+
+    def no_room(self) -> bool:
+        """Full drive: this animation waits with its script ready, it is written as soon as there is room. False = cancelled."""
+        self.full_at = time.monotonic()
+        for _ in range(10):
+            if self.cancel:
+                return False
+            time.sleep(0.3)
+        return True
+
+    def waiting(self) -> str:
+        """Shown while the drive is full."""
+        if not self.full_at or time.monotonic() - self.full_at > 5:
+            return ""
+        return f"Paused: no room left on {globals.data_path.drive or 'the drive of F95Checker'} for the scripts. It goes on as soon as there is some"
+
+    def result(self) -> str:
+        """", 3 files without a picture, 2 failed (why)"."""
+        text = f", {self.no_picture} file{'s' if self.no_picture > 1 else ''} without a picture left out" if self.no_picture else ""
+        if self.failed:
+            text += f", {self.failed} failed" + (f" ({self.errors.most_common(1)[0][0]})" if self.errors else "")
+        return text
 
     def average(self) -> float:
         """Animations per minute over the whole job."""
@@ -1277,7 +1320,8 @@ async def generate_scripts(game: Game, regenerate=False):
         out = scripts_dir(game.id)
         todo = videos if regenerate else await loop.run_in_executor(None, toygen.to_make, videos, out)
         job.total = len(todo)
-        job.kept = len(videos) - len(todo)
+        job.no_picture = 0 if regenerate else await loop.run_in_executor(None, toygen.without_picture, videos, out)
+        job.kept = len(videos) - len(todo) - job.no_picture
         job.message = f"{len(videos)} animations, {len(todo)} to analyse ({decoder})"
         job.started = time.monotonic()
         line = workers.Line(size=lambda item: item[1].size)
@@ -1287,7 +1331,7 @@ async def generate_scripts(game: Game, regenerate=False):
         if job.cancel:
             job.message = f"Cancelled after {job.done} scripts."
         else:
-            job.message = f"Done: {job.done - job.failed} scripts made, {job.failed} failed."
+            job.message = f"Done: {job.made} scripts made{job.result()}."
         engine.scripts.clear()
         _count_cache.pop(game.id, None)
     finally:
@@ -1317,18 +1361,22 @@ async def _generate_line(job: GenJob, line: workers.Line, finished=lambda game: 
             job.current = game.name if job.game_id == 0 else video.key
             failed = None
             try:
-                toygen.generate(video, out, ffmpeg, 1, gpu)
+                toygen.generate(video, out, ffmpeg, 1, gpu, job.no_room)
             except Exception as exc:
                 failed = exc
+                if job.cancel and toygen.disk_full(exc):
+                    return
             with job.lock:
                 job.done += 1
                 if failed is None:
                     job.made += 1
+                elif isinstance(failed, toygen.NoPicture):
+                    job.no_picture += 1
                 else:
                     job.failed += 1
                     job.errors[f"{type(failed).__name__}: {failed}"[:120]] += 1
             if failed is not None:
-                _log(f"Script for {game.name} failed: {failed}")
+                _log(f"Script for {game.name}, {video.key}: {failed!r}")
             finished(game)
 
     def find_gpu() -> str:
@@ -1377,14 +1425,14 @@ def _save_speed(job: GenJob, by_gpu: int):
     entry = {"start": int(time.time() - seconds), "seconds": round(seconds), "animations": job.done, "failed": job.failed,
              "per_minute": round(job.done / seconds * 60), "processor": job.done - by_gpu, "processor_at_once": gen_workers(),
              "graphics_card": by_gpu, "graphics_card_decoder": toygen._gpu_device or "", "version": globals.version,
-             "why_failed": dict(job.errors.most_common(10))}
+             "no_picture": job.no_picture, "why_failed": dict(job.errors.most_common(10))}
     _log(f"{job.done} animations in {seconds:.0f} s: {entry['per_minute']} per minute ({by_gpu} by the graphics card)")
     path = globals.data_path / "toy_speed.json"
     with contextlib.suppress(Exception):
         runs = []
         with contextlib.suppress(Exception):
             runs = [run for run in json.loads(path.read_text(encoding="utf-8")) if abs(run["start"] - entry["start"]) > 3]
-        path.write_text(json.dumps([*runs[-19:], entry], indent=1), encoding="utf-8")
+        toygen._write(path, json.dumps([*runs[-19:], entry], indent=1))
 
 
 async def generate_all_scripts():
@@ -1430,8 +1478,10 @@ async def generate_all_scripts():
                 return []
             videos = toygen.list_videos(game_dir)
             todo = toygen.to_make(videos, scripts_dir(game.id))
+            left_out = toygen.without_picture(videos, scripts_dir(game.id))
             with job.lock:
-                job.kept += len(videos) - len(todo)
+                job.no_picture += left_out
+                job.kept += len(videos) - len(todo) - left_out
             return todo
 
         async def list_all():
@@ -1459,7 +1509,7 @@ async def generate_all_scripts():
         await asyncio.sleep(0)                      # the last game_over()
         verb = "Cancelled" if job.cancel else "Done"
         speed = f", {job.average():.0f} per minute" if job.average() else ""
-        job.message = (f"{verb}: {job.made} scripts made, {job.kept} already there, {job.failed} failed, "
+        job.message = (f"{verb}: {job.made} scripts made, {job.kept} already there{job.result()}, "
                        f"{job.games_done}/{job.games_total} games{speed}.")
         _log(job.message)
     finally:
@@ -2439,6 +2489,8 @@ def _draw_game_section(game: Game, width: float):
             left = job.time_left()
             speed = f"{job.speed():.0f} per minute, {left or 'soon done'}" if job.speed() else job.current[-50:]
             imgui.text(f"Analysing {job.done}/{job.total}  {speed}")
+            if job.waiting():
+                imgui.text_colored(job.waiting(), 1.0, 0.65, 0.2)
             if imgui.button("Cancel###toy_gen_cancel"):
                 job.cancel = True
         else:
@@ -2471,12 +2523,16 @@ def _draw_all_scripts_line():
         imgui.text(f"All games: {job.games_done}/{job.games_total}  -  {job.done}/{job.total}{'+' if job.listing else ''} animations"
                    f"{f', {job.kept} already there, kept' if job.kept else ''}{f', {job.failed} failed' if job.failed else ''}{speed}{f', {left}' if left else ''}")
         if imgui.is_item_hovered():
-            imgui.set_tooltip(f"{job.current}\nRead by the processor ({gen_workers()} at once)"
+            why = "".join(f"\nFailed: {count} x {reason}" for reason, count in job.errors.most_common(3))
+            left_out = f"\n{job.no_picture} file{'s' if job.no_picture > 1 else ''} without a picture (empty, sound only): left out" if job.no_picture else ""
+            imgui.set_tooltip(f"{job.current}{left_out}{why}\nRead by the processor ({gen_workers()} at once)"
                               f"{f' and the graphics card ({toygen.GPU_VIDEOS} at once)' if toygen.use_gpu and toygen._gpu_device else ''}.\n"
                               "Cancel and start again at will: what is done stays done.")
         imgui.same_line()
         if imgui.small_button("Cancel###toy_gen_all_cancel"):
             job.cancel = True
+        if job.waiting():
+            imgui.text_colored(job.waiting(), 1.0, 0.65, 0.2)
     else:
         imgui.text_disabled(job.message)
         imgui.same_line()

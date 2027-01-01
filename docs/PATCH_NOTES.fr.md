@@ -2,6 +2,19 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.12
+
+### Corrigé :
+- **Important : jeux rangés en `Nom du jeu\v0.7`** (un dossier par jeu, puis un dossier par version). L'analyse locale prenait chacun de ces dossiers de version pour une version de tous les autres : des jeux pouvaient se retrouver avec l'exe d'un autre jeu, et **Delete old versions pouvait proposer de supprimer d'autres jeux**. Mets à jour avant d'utiliser ce bouton. Les jeux envoyés au mauvais endroit reviennent tout seuls dans leur dossier au prochain scan (F5), avec leurs dates d'installation
+- Delete old versions : un dossier qui porte le nom d'un autre jeu de ta bibliothèque est refusé, quoi que dise la liste
+- Les mises à jour installées en `Nom du jeu\v0.8` sont maintenant reconnues comme plus récentes que `NomDuJeu-0.7-pc`, où qu'elles soient
+- **Scripts générés en échec** :
+  - disque plein : la génération attend et reprend dès qu'il y a de la place, au lieu de perdre les scripts
+  - certaines animations .ogv ne pouvaient pas être lues
+  - les fichiers vides, ceux qui n'ont que du son et les fichiers `._` laissés par les Mac ne sont plus pris pour des animations, ni réessayés à chaque fois. HD & 60 fps, 3D & images vivantes et la galerie ignorent aussi les fichiers `._`
+  - la raison d'un échec est maintenant affichée (souris sur la ligne de progression)
+- Les scripts que F95Checker ajoute aux jeux Ren'Py sont écrits en entier ou pas du tout : un disque plein ne peut plus laisser un demi-fichier, qui empêchait le jeu de démarrer
+
 ## 11.2.1.11
 
 ### Ajouté :

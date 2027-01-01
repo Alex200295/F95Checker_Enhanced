@@ -261,8 +261,10 @@ def _list_media(game_dir: pathlib.Path, exts: tuple[str, ...]) -> list[Media]:
     found: dict[str, Media] = {}
     archives = []
     for current, dirs, files in os.walk(game_dir):
-        dirs[:] = [d for d in dirs if d.lower() not in ("cache", "saves", "__pycache__", "tl", "toy_scripts")]
+        dirs[:] = [d for d in dirs if d.lower() not in ("cache", "saves", "__pycache__", "tl", "toy_scripts", "__macosx")]
         for name in files:
+            if toygen.is_junk(name):
+                continue
             low = name.lower()
             if low.endswith(".rpa"):
                 archives.append(pathlib.Path(current) / name)
@@ -273,7 +275,7 @@ def _list_media(game_dir: pathlib.Path, exts: tuple[str, ...]) -> list[Media]:
     for archive in sorted(archives):
         for name, entry in toygen.rpa_index(archive).items():
             low = name.lower()
-            if low.endswith(exts) and "@" not in name and low not in found and not low.startswith("tl/"):
+            if low.endswith(exts) and "@" not in name and low not in found and not toygen.is_junk(name) and not low.startswith("tl/"):
                 found[low] = Media(name, archive, entry)
     return sorted(found.values(), key=lambda m: m.key.lower())
 
@@ -874,7 +876,7 @@ def _process(game: Game, hd: bool, fps: bool):
         job.done, job.total, job.phase_started = 0, len(todo), time.time()
         job.phase = "HD pictures"
         if todo:
-            (game_dir / OVERSAMPLE_FILE).write_text(OVERSAMPLE_SCRIPT, encoding="utf-8")
+            installdate.write_whole(game_dir / OVERSAMPLE_FILE, OVERSAMPLE_SCRIPT)
             record(f"game/{OVERSAMPLE_FILE}")
         _process_hd(game, root, game_dir, todo, t["esrgan"], model, data, files)
         _log_pace(game, "pictures")

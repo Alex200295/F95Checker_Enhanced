@@ -114,6 +114,8 @@ def list_media(game_dir: pathlib.Path) -> list[Item]:
     for current, dirs, files in os.walk(game_dir):
         dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS]
         for name in files:
+            if toygen.is_junk(name):
+                continue
             ext = os.path.splitext(name)[1].lower()
             path = pathlib.Path(current) / name
             if ext == ".rpa":
@@ -125,7 +127,7 @@ def list_media(game_dir: pathlib.Path) -> list[Item]:
     for archive in archives:
         for name, entry in toygen.rpa_index(archive).items():
             ext = os.path.splitext(name)[1].lower()
-            if (ext in IMAGE_EXTS or ext in VIDEO_EXTS) and name.lower() not in items \
+            if (ext in IMAGE_EXTS or ext in VIDEO_EXTS) and name.lower() not in items and not toygen.is_junk(name) \
                     and name.split("/")[0].lower() not in SKIP_DIRS:
                 items[name.lower()] = Item(name, "image" if ext in IMAGE_EXTS else "video", entry[1], archive, entry)
     media = [i for i in items.values() if i.kind == "video" or i.length >= MIN_IMAGE_BYTES]

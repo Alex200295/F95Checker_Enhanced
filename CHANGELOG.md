@@ -1,3 +1,16 @@
+## 11.2.1.12
+
+### Fixed:
+- **Important: games sorted as `Game name\v0.7`** (a folder per game, a folder per version inside). The local scan took every one of those version folders for a version of all the others: games could end up with the executable of another game, and **Delete old versions could offer to delete other games**. Please update before using that button. Games sent to the wrong folder go back to theirs by themselves at the next scan (F5), with their install dates
+- Delete old versions: a folder that has the name of another game of your library is refused, whatever the list says
+- Updates installed as `Game name\v0.8` are now recognized as newer versions of `Game-0.7-pc`, wherever they are
+- **Generated scripts that failed**:
+  - drive full: the generation waits and goes on as soon as there is some room, instead of losing the scripts
+  - some .ogv animations could not be read
+  - empty files, sound-only files and the `._` files that Macs leave behind are no longer taken for animations, nor tried again each time. HD & 60 fps, 3D & living pictures and the gallery leave out the `._` files too
+  - the reason of a failure is now shown (mouse over the progress line)
+- The scripts that F95Checker adds to Ren'Py games are written whole or not at all: a full drive can no longer leave half a file, which kept the game from starting
+
 ## 11.2.1.11
 
 ### Added:
