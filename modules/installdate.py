@@ -278,17 +278,33 @@ def probe_folder(root: pathlib.Path, max_depth: int = PROBE_MAX_DEPTH, skip: fro
     best_file = None
     scanned = 0
     played = 0.0
+    shared = 0.0
+    shared_file = None
+
+    def is_shared(path: str, stat) -> bool:
+        """Hard link (Library tools > Engine): the dates are those of another game's copy, not of this install."""
+        links = stat.st_nlink
+        if not links:                           # Windows: not filled in by os.scandir()
+            try:
+                links = os.stat(path).st_nlink
+            except OSError:
+                return False
+        return links > 1
 
     def consider(path: str, stat):
-        nonlocal best, best_file
+        nonlocal best, best_file, shared, shared_file
         # st_birthtime = creation time (Windows with Python 3.12+, macOS); st_ctime as fallback
         created = getattr(stat, "st_birthtime", None)
         if created is None:
             created = stat.st_ctime
-        for candidate in (created, stat.st_mtime):
-            if best < candidate <= limit:
-                best = candidate
-                best_file = path
+        newest = max((candidate for candidate in (created, stat.st_mtime) if candidate <= limit), default=0.0)
+        if newest <= best:
+            return
+        if is_shared(path, stat):
+            if newest > shared:
+                shared, shared_file = newest, path
+            return
+        best, best_file = newest, path
 
     if root.is_file():  # Single-file game (one .exe directly in a category folder)
         try:
@@ -333,6 +349,8 @@ def probe_folder(root: pathlib.Path, max_depth: int = PROBE_MAX_DEPTH, skip: fro
                     consider(entry.path, entry.stat(follow_symlinks=False))
                 except OSError as exc:
                     _log(f"Unreadable entry skipped: {entry.path}: {exc}")
+    if not best:                                # nothing but shared files: better than no date
+        best, best_file = shared, shared_file
     if not best:
         _log(f"No usable file in {root} ({scanned} scanned)")
     return Probe(int(best), best_file or "", scanned, int(played))
@@ -659,15 +677,30 @@ async def _record_install_date(game: Game, timestamp: int, folder_name: str, rep
             event for event in game.timeline_events
             if not (event.type == TimelineEventType.GameInstalled and event.timestamp.value > timestamp)
         ]
+        if current != game.installed_on and abs(game.installed_on - timestamp) < 3600:
+            return True  # The right event was still there, under the wrong one
     await db.create_timeline_event(
         game.id,
         Timestamp(timestamp),
-        [f"{game.installed} (detected from files in \"{folder_name}\")"],
+        [f"{game.installed}{FILES_EVENT}\"{folder_name}\")"],
         TimelineEventType.GameInstalled,
     )
     # create_timeline_event() inserts at the top, but this event may be in the past
     game.timeline_events.sort(key=lambda event: event.timestamp.value, reverse=True)
     return True
+
+
+FILES_EVENT = " (detected from files in "
+
+
+def _installed_events(game: Game) -> list[tuple[int, str, bool]]:
+    """(timestamp, version, written by the scan) of the "Installed" events, newest first."""
+    found = []
+    for event in game.timeline_events:
+        if event.type == TimelineEventType.GameInstalled and event.arguments:
+            version, by_scan, _ = str(event.arguments[0]).partition(FILES_EVENT)
+            found.append((event.timestamp.value, version, bool(by_scan)))
+    return sorted(found, reverse=True)
 
 
 @dataclasses.dataclass(slots=True)
@@ -733,6 +766,13 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
     files_ts = probe.installed
     # Size on disk (Size column): only recomputed when the folder or its files changed
     info = local_info().setdefault(game.id, {})
+    # The date shown was written by a scan, and the same folder now gives an older one: the scan was wrong
+    # (up to 11.2.1.5, the date of engine files shared with another game). Corrected in automatic scans too.
+    events = _installed_events(game)
+    corrected = bool(
+        files_ts and events and events[0][2] and info.get("path") == str(res.target)
+        and abs(events[0][0] - (info.get("files_ts") or 0)) < 3600 and files_ts < events[0][0] - 3600
+    )
     if info.get("path") != str(res.target) or info.get("files_ts") != files_ts or not info.get("size"):
         size = await loop.run_in_executor(None, folder_size, res.target)
         info.update(path=str(res.target), files_ts=files_ts, size=size)
@@ -787,10 +827,17 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
         game.installed = local_label
         game.updated = True
         report.marked_older.append(f"{game.name}: {local_label} < {game.version}")
+    elif state is None and corrected and game.installed == events[0][1] and files_ts < game.last_updated.value:
+        # Ticked as up to date because of that wrong date: back to the version installed at the real one
+        before = next((version for ts, version, _ in events if ts <= files_ts + 3600), "")
+        if before and before != game.installed:
+            game.installed = before
+            game.updated = True
+            report.marked_older.append(f"{game.name}: {before} < {game.version}")
 
     # 3. Install date
     if game.installed and files_ts:
-        if await _record_install_date(game, files_ts, res.target.name, replace_newer=manual):
+        if await _record_install_date(game, files_ts, res.target.name, replace_newer=manual or corrected):
             report.dates.append(f"{game.name}: {time.strftime('%Y-%m-%d', time.localtime(files_ts))}")
 
     # 4. Last played (Last Launched column): saves / logs written after the files were installed,

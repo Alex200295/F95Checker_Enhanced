@@ -1,3 +1,11 @@
+## 11.2.1.6
+
+### Fixed:
+- **Installed On** was wrong for the Ren'Py games whose engine files are shared (Library tools > Engine): the shared files carry the dates of another game's copy, so the scan believed these games had just been installed again. Shared files are now ignored
+- Because of that date, a game without a version in its folder name could be ticked **Installed** with the latest version while the copy on disk was older
+- Repaired by itself at the next scan (automatic or manual): the real date comes back, and a game ticked by mistake shows its update again. What you ticked by hand is never changed
+- Engine > Separate: the files that become separate copies again no longer change the install date
+
 ## 11.2.1.5
 
 ### Fixed:

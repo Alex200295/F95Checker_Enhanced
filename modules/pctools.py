@@ -1297,9 +1297,11 @@ def unshare_engine(job: EngineJob):
                     path = pathlib.Path(current) / name
                     tmp = path.with_name(path.name + ".f95copy")
                     try:
-                        if path.stat().st_nlink < 2:
+                        st = path.stat()
+                        if st.st_nlink < 2:
                             continue
                         shutil.copy2(path, tmp)
+                        _set_birthtime(tmp, st.st_mtime)    # else Installed On would become today
                         os.replace(tmp, path)
                         count += 1
                     except OSError as exc:

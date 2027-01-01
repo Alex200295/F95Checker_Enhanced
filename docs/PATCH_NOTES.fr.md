@@ -2,6 +2,14 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.6
+
+### Corrigé :
+- **Installed On** était faux pour les jeux Ren'Py dont les fichiers moteur sont partagés (Library tools > Engine) : les fichiers partagés portent les dates de la copie d'un autre jeu, et le scan croyait ces jeux tout juste réinstallés. Les fichiers partagés sont maintenant ignorés
+- À cause de cette date, un jeu sans version dans le nom de son dossier pouvait être coché **Installed** avec la dernière version alors que la copie sur le disque était plus ancienne
+- Réparé tout seul au prochain scan (automatique ou manuel) : la vraie date revient, et un jeu coché par erreur affiche de nouveau sa mise à jour. Ce que tu as coché toi-même n'est jamais modifié
+- Engine > Separate : les fichiers redevenus des copies séparées ne changent plus la date d'installation
+
 ## 11.2.1.5
 
 ### Corrigé :
