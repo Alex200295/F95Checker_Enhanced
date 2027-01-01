@@ -206,8 +206,8 @@ Central launches*, turn your toy on, *Devices → Start Scanning*. Then **Toy & 
 ![Toy panel](images/toy-panel.png)
 
 - **Ren'Py games**: a small script tells F95Checker which animation is on screen; the toy follows a script generated from
-  that animation's motion (one pulse per stroke). **Scripts: Generate all** prepares every game in advance (hours, uses
-  several CPU cores); otherwise each animation is analysed the first time it's shown.
+  that animation's motion (one pulse per stroke). **Scripts: Generate all** prepares every game in advance, the last ones
+  played first (long: the time left is shown; uses the processor and the graphics card); otherwise each animation is analysed the first time it's shown.
 - **Unity / Unreal**: controller rumble through Intiface Game Haptics Router (not for The Handy and other strokers: sound). **Other games**: follows the sound.
 - **Strokers** (The Handy, Keon…) follow the script positions.
 - **The Handy over WiFi** (no Intiface): Handy on your WiFi (pink LED), its connection key (Handy app) in the panel → *Connect*.

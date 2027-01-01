@@ -12,11 +12,15 @@ a little before smoothing (no halo around characters).
 Nothing written in the game's own files or saves: Remove deletes game\\_f95depth and the script.
 """
 import asyncio
+import collections
+import concurrent.futures
 import contextlib
 import dataclasses
+import functools
 import os
 import pathlib
 import shutil
+import threading
 import time
 
 from common.structs import (
@@ -32,6 +36,7 @@ from modules import (
     remaster,
     toygen,
     utils,
+    workers,
 )
 
 LOG_PREFIX = "[Depth]"
@@ -348,6 +353,7 @@ def runtime_error() -> str:
 
 class Estimator:
     """Depth Anything V2 (ONNX): picture -> depth map, near = 1, far = 0."""
+    lock = threading.Lock()         # one picture at a time on the graphics card, the rest is done by several threads
 
     def __init__(self, model: pathlib.Path):
         import onnxruntime
@@ -370,7 +376,8 @@ class Estimator:
         x = numpy.asarray(image.resize((nw, nh), Image.BICUBIC), dtype=numpy.float32) / 255.0
         x = (x - numpy.array([0.485, 0.456, 0.406], dtype=numpy.float32)) / numpy.array([0.229, 0.224, 0.225], dtype=numpy.float32)
         x = x.transpose(2, 0, 1)[None].astype(numpy.float32)
-        out = self.session.run(None, {self.input: x})[0]
+        with self.lock:
+            out = self.session.run(None, {self.input: x})[0]
         depth = numpy.asarray(out, dtype=numpy.float32).reshape(out.shape[-2], out.shape[-1])
         lo, hi = numpy.percentile(depth, 1), numpy.percentile(depth, 99)
         if hi - lo < 1e-6:
@@ -383,15 +390,20 @@ def depth_name(key: str) -> str:
     return f"{DEPTH_DIR}/{key}.webp"
 
 
+@functools.lru_cache(maxsize=8)
+def _centre_weight(h: int, w: int):
+    """Weight of each pixel, in one line: the middle of the picture counts most."""
+    import numpy
+    yy, xx = numpy.mgrid[0:h, 0:w]
+    return numpy.exp(-(((xx / max(1, w - 1) - 0.5) / 0.28) ** 2 + ((yy / max(1, h - 1) - 0.45) / 0.33) ** 2)).ravel()
+
+
 def centre_on_subject(depth):
     """Depth remapped so the main subject (centre of the picture, weighted) is at 0.5: it stays still in living
     pictures and on the screen plane in 3D, the background goes behind it, closer things come forward."""
     import numpy
-    h, w = depth.shape
-    yy, xx = numpy.mgrid[0:h, 0:w]
-    weight = numpy.exp(-(((xx / max(1, w - 1) - 0.5) / 0.28) ** 2 + ((yy / max(1, h - 1) - 0.45) / 0.33) ** 2))
     order = numpy.argsort(depth, axis=None)
-    cumulative = numpy.cumsum(weight.ravel()[order])
+    cumulative = numpy.cumsum(_centre_weight(*depth.shape)[order])
     subject = float(depth.ravel()[order][numpy.searchsorted(cumulative, cumulative[-1] / 2)])
     subject = min(0.85, max(0.15, subject))
     return numpy.where(depth < subject, depth / subject * 0.5, 0.5 + (depth - subject) / (1.0 - subject) * 0.5)
@@ -432,13 +444,18 @@ def video_frame(media, t: dict):
             import av
             with av.open(str(src)) as container:
                 stream = container.streams.video[0]
-                frames = []
+                stream.thread_type = "AUTO"
+                middle = float(container.duration or 0) / av.time_base / 2
+                if middle > 1:
+                    with contextlib.suppress(Exception):       # from the key frame before the middle, not from the start
+                        container.seek(int(middle * av.time_base), backward=True)
+                found = None
                 for i, frame in enumerate(container.decode(stream)):
-                    frames.append(frame)
-                    if i >= 400:
+                    found = frame
+                    if (frame.time or 0) >= middle and (middle or i >= 12):
                         break
-                if frames:
-                    return frames[len(frames) // 2].to_image().convert("RGBA")
+                if found is not None:
+                    return found.to_image().convert("RGBA")
             return None
         ffmpeg = (t or {}).get("ffmpeg")
         if not ffmpeg:
@@ -668,18 +685,31 @@ def _process(games: list, estimator_factory=None):
             job.games_skipped.append(f"{game.name}: skipped")
             job.games_done += 1
             continue
-        for media in todo:
-            if job.cancel or job.skip or remaster._drive_full(root, job):
-                break
-            error = make_depth(media, game_dir / depth_name(media.key), estimate, tools)
-            if error == "skip":
-                job.skipped += 1
-            elif error:
-                job.failed += 1
-                _log(f"'{game.name}': {media.key}: {error}")
-            else:
-                job.made += 1
-            job.done += 1
+        # reading, resizing and writing are most of the work: done by several threads around the graphics card
+        queue, running = collections.deque(todo), {}
+        pool = workers.pool(min(8, workers.cores()), "depth")
+        try:
+            while queue or running:
+                while queue and len(running) < 16:
+                    if job.cancel or job.skip or remaster._drive_full(root, job):
+                        queue.clear()
+                        break
+                    media = queue.popleft()
+                    running[pool.submit(make_depth, media, game_dir / depth_name(media.key), estimate, tools)] = media
+                if not running:
+                    break
+                for future in concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED).done:
+                    media, error = running.pop(future), future.result()
+                    if error == "skip":
+                        job.skipped += 1
+                    elif error:
+                        job.failed += 1
+                        _log(f"'{game.name}': {media.key}: {error}")
+                    else:
+                        job.made += 1
+                    job.done += 1
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
         if job.done == job.total and not job.cancel and not job.skip:
             with contextlib.suppress(OSError):
                 (folder / VERSION_FILE).write_text(DEPTH_VERSION, encoding="utf-8")
@@ -740,11 +770,8 @@ def skip_current():
 
 
 def _draw_progress(imgui):
-    elapsed = time.time() - (job.game_started or job.started)       # this game only (not the games before it)
-    eta = ""
-    if job.done and job.total > job.done:
-        left = elapsed / max(1, job.done) * (job.total - job.done)
-        eta = f", about {int(left // 60) + 1} min left for this game"
+    left = workers.time_left(job.done, job.total, job.game_started or job.started, time.time())      # this game only (not the games before it)
+    eta = f", {left} for this game" if left else ""
     if job.games_total > 1:
         imgui.text(f"Game {min(job.games_done + 1, job.games_total)} / {job.games_total}: {job.game_name}")
     imgui.text(f"Depth maps: {job.done} / {job.total}{eta}  ({job.made} made, {job.failed} failed){'  - ' + job.provider if job.provider else ''}")

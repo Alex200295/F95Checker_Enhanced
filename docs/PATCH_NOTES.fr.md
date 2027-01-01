@@ -2,6 +2,19 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.9
+
+### Ajouté :
+- **Scripts générés**, plus vite : tous les cœurs du processeur travaillent, et la carte graphique décode aussi des animations (testée d'abord dans son propre processus, et utilisée seulement si elle donne les mêmes images que le processeur). Generate all commence par les derniers jeux lancés. Panneau Toy > Connection & safety : une case désactive la carte graphique
+- **60 fps** (RIFE), plus vite : la carte graphique n'attend plus. Pendant qu'elle calcule une vidéo, les suivantes sont préparées et la précédente est encodée, 4 fois plus vite à qualité égale
+- **Images HD**, plus vite : Real-ESRGAN démarre une fois pour 24 images au lieu d'une fois par image
+- **3D et images vivantes**, plus vite : plusieurs images préparées et écrites en même temps
+- Le temps restant est affiché pour les scripts, et il est maintenant juste pour HD & 60 fps
+
+### Corrigé :
+- **Les scripts générés avaient une mauvaise durée** pour la plupart des animations qui ne sont pas à 20 images/s : jusqu'à 1,8 fois trop longs à 60 images/s, deux fois trop courts à 10. Le jouet se décalait de l'image. Tous les scripts générés sont refaits : un clic sur Generate all, ou un par un pendant que tu joues. Tes propres scripts ne sont jamais touchés
+- F95Checker fermé pendant HD & 60 fps : une vidéo à moitié faite pouvait rester dans le dossier du jeu
+
 ## 11.2.1.8
 
 ### Ajouté :

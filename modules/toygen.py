@@ -17,6 +17,8 @@ How a script is made from an animation (no AI, only the pixels' motion):
 The vibration is NOT stored: the player derives it from the strokes (speed + position), so
 funscripts downloaded from the internet drive the toy exactly like generated ones.
 """
+import concurrent.futures
+import contextlib
 import dataclasses
 import io
 import json
@@ -27,10 +29,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import zlib
 
 VIDEO_EXTS = (".webm", ".ogv", ".mp4", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg", ".mov")
-GENERATOR = "F95Checker toygen 2"
+GENERATOR = "F95Checker toygen 3"
+OLD_GENERATORS = ("F95Checker toygen 1", "F95Checker toygen 2")   # wrong length (and lost strokes): made again
 FPS = 20
 WIDTH, HEIGHT = 96, 54
 MAX_SECONDS = 180            # longer videos are cutscenes, analysing the first 3 minutes is enough
@@ -107,6 +111,9 @@ class Video:
     size: int = 0
 
 
+NEW_TAG = ".f95new"          # a video that HD & 60 fps is making (remaster.py): not one of the game's
+
+
 def list_videos(game_dir: pathlib.Path) -> list[Video]:
     """Every animation of a Ren'Py game: loose in game/ and inside its .rpa archives. Loose files win (Ren'Py does the same)."""
     videos: dict[str, Video] = {}
@@ -116,7 +123,7 @@ def list_videos(game_dir: pathlib.Path) -> list[Video]:
         for name in files:
             full = pathlib.Path(cur) / name
             low = name.lower()
-            if low.endswith(VIDEO_EXTS):
+            if low.endswith(VIDEO_EXTS) and NEW_TAG not in low:
                 key = full.relative_to(game_dir).as_posix().lower()
                 try:
                     size = full.stat().st_size
@@ -181,29 +188,57 @@ def decoder_available(ffmpeg: str = "") -> str:
     return "ffmpeg" if find_ffmpeg(ffmpeg) else ""
 
 
-def _decode_av(path: pathlib.Path):
+def _decode_av(source, threads: int = 0, device: str = ""):
+    """source: path, or a file object (video read from an archive). (frames at FPS, real length in ms).
+    threads: of the decoder (0 = all). device: decoded by the graphics card (ValueError if it cannot)."""
     import av
     import numpy as np
     frames = []
-    with av.open(str(path)) as container:
+    shown = None                             # frame on screen until the next one
+    end = 0.0
+
+    def fill(until: float):
+        """Like a screen refreshed FPS times a second: each time slot gets the frame shown at that moment.
+        Counting the frames instead gave scripts up to 1.8 times too long (60 fps) or twice too short (10 fps)."""
+        small = None
+        while shown is not None and len(frames) / FPS < until - 2e-3:      # times are rounded to 1 ms in .webm
+            if small is None:
+                small = shown.reformat(width=WIDTH, height=HEIGHT, format="gray").to_ndarray()
+            frames.append(small)
+
+    extra = {}
+    if hasattr(source, "read"):
+        source.seek(0)
+    else:
+        source = str(source)
+    if device:
+        from av.codec.hwaccel import HWAccel
+        extra["hwaccel"] = HWAccel(device, allow_software_fallback=False)
+    with av.open(source, **extra) as container:
         stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
-        next_t = 0.0
+        if not device:
+            stream.thread_type = "AUTO"
+            if threads:
+                stream.codec_context.thread_count = threads
+        step = 1 / float(stream.average_rate) if stream.average_rate else 1 / FPS
+        start = None
         for frame in container.decode(stream):
-            t = float(frame.time) if frame.time is not None else next_t
-            if t > MAX_SECONDS:
+            t = float(frame.time) if frame.time is not None else end + (start or 0.0)
+            if start is None:
+                start = t
+            t -= start
+            if t >= MAX_SECONDS:
                 break
-            if t + 1e-6 < next_t:
-                continue                     # resample to FPS: keep the 1st frame of each 1/FPS slot
-            while next_t <= t:
-                next_t += 1 / FPS
-            frames.append(frame.reformat(width=WIDTH, height=HEIGHT, format="gray").to_ndarray())
+            fill(t)
+            shown, end = frame, max(end, t + step)
+        fill(end)
     if not frames:
         raise ValueError("no frame decoded")
-    return np.asarray(frames, dtype=np.float32)
+    return np.asarray(frames, dtype=np.float32), int(round(end * 1000))
 
 
 def _decode_ffmpeg(path: pathlib.Path, ffmpeg: str):
+    """(frames at FPS, length in ms)."""
     import numpy as np
     cmd = [
         ffmpeg, "-v", "error", "-nostdin", "-t", str(MAX_SECONDS), "-i", str(path), "-an",
@@ -217,20 +252,101 @@ def _decode_ffmpeg(path: pathlib.Path, ffmpeg: str):
     count = raw.size // (WIDTH * HEIGHT)
     if count == 0:
         raise ValueError("no frame decoded")
-    return raw[:count * WIDTH * HEIGHT].reshape(count, HEIGHT, WIDTH).astype(np.float32)
+    return raw[:count * WIDTH * HEIGHT].reshape(count, HEIGHT, WIDTH).astype(np.float32), int(round(count * 1000 / FPS))
 
 
-def decode(path: pathlib.Path, ffmpeg: str = ""):
-    """Grayscale frames [T, 54, 96] float32 at FPS."""
+GPU_VIDEOS = 2                # videos decoded by the graphics card at once, next to those of the processor
+_gpu_lock = threading.Lock()
+_gpu_slots = threading.Semaphore(GPU_VIDEOS)
+_gpu_device: str | None = None          # None = not checked yet, "" = not used
+_gpu_tries = 0                          # videos it failed on: one of them can be in a format the card does not know
+
+
+GPU_DEVICES = ("cuda", "d3d11va") if os.name == "nt" else ("cuda",)
+# Run by F95Checker.exe -c: exit code 10 + number of the device that works
+_GPU_TEST = """import os, sys
+n = 0
+try:
+    from modules import toygen
+    n = toygen.test_gpu(sys.argv[-1])
+except BaseException:
+    pass
+os._exit(10 + n)"""
+
+
+def test_gpu(source) -> int:
+    """First device (1 = the first of GPU_DEVICES) that gives the same pictures, at the same times, as the processor,
+    GPU_VIDEOS videos at once. 0 = none."""
+    import numpy as np
+    ref, ref_length = _decode_av(source)
+    for i, device in enumerate(GPU_DEVICES):
+        try:
+            if hasattr(source, "read"):
+                results = [_decode_av(source, device=device)]
+            else:
+                with concurrent.futures.ThreadPoolExecutor(GPU_VIDEOS) as pool:
+                    results = list(pool.map(lambda _: _decode_av(source, device=device), range(GPU_VIDEOS)))
+            if all(f.shape == ref.shape and n == ref_length and float(np.abs(f - ref).mean()) < 4 for f, n in results):
+                return i + 1
+        except Exception:
+            continue
+    return 0
+
+
+def check_gpu(source, start_cmd: list | None = None) -> str:
+    """Graphics card decoding, checked in each session on a real video (3 at most). Name of the device, or "".
+    start_cmd: command of F95Checker. The test then runs in its own process: a faulty driver closes that one, not the app."""
+    global _gpu_device, _gpu_tries
+    with _gpu_lock:
+        if _gpu_device is None:
+            _gpu_tries += 1
+            found, tmp = 0, None
+            try:
+                if start_cmd is None:
+                    found = test_gpu(source)
+                else:
+                    if hasattr(source, "read"):
+                        fd, tmp = tempfile.mkstemp(prefix="f95toy_")
+                        with open(fd, "wb") as f:
+                            source.seek(0)
+                            shutil.copyfileobj(source, f)
+                    code = subprocess.run([*start_cmd, "-c", _GPU_TEST, str(tmp or source)], timeout=90, stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          creationflags=0x08000000 if os.name == "nt" else 0).returncode
+                    found = code - 10 if 10 < code <= 10 + len(GPU_DEVICES) else 0
+            except Exception:
+                found = 0
+            finally:
+                if tmp:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
+            if found:
+                _gpu_device = GPU_DEVICES[found - 1]
+            elif _gpu_tries >= 3:
+                _gpu_device = ""
+        return _gpu_device or ""
+
+
+use_gpu = True               # Toy settings
+
+
+def decode(source, ffmpeg: str = "", threads: int = 0):
+    """(grayscale frames [T, 54, 96] float32 at FPS, real length in ms). source: path or file object."""
     try:
         import av  # noqa: F401
-        return _decode_av(path)
     except ImportError:
-        pass
-    exe = find_ffmpeg(ffmpeg)
-    if not exe:
-        raise RuntimeError("No video decoder: install PyAV (pip install av) or ffmpeg")
-    return _decode_ffmpeg(path, exe)
+        exe = find_ffmpeg(ffmpeg)
+        if not exe:
+            raise RuntimeError("No video decoder: install PyAV (pip install av) or ffmpeg")
+        return _decode_ffmpeg(source, exe)
+    if use_gpu and _gpu_device and _gpu_slots.acquire(blocking=False):
+        try:
+            return _decode_av(source, device=_gpu_device)
+        except Exception:
+            pass                             # format the card does not know: the processor does it
+        finally:
+            _gpu_slots.release()
+    return _decode_av(source, threads)
 
 
 # ---------------------------------------------------------------------------
@@ -303,10 +419,23 @@ def _interp_pos(a: dict, b: dict, at: int) -> int:
     return int(round(a["pos"] + (b["pos"] - a["pos"]) * (at - a["at"]) / (b["at"] - a["at"])))
 
 
-def analyze(frames) -> Analysis:
+def _components(x):
+    """The 3 main movements of x [frames, pixels], strongest first (same as an SVD, several times faster)."""
+    import numpy as np
+    small = x.shape[0] <= x.shape[1]
+    weights, vectors = np.linalg.eigh((x @ x.T if small else x.T @ x).astype(np.float64))
+    order = np.argsort(weights)[::-1][:3]
+    if small:
+        return [vectors[:, k] * np.sqrt(max(0.0, weights[k])) for k in order]
+    return [x @ vectors[:, k] for k in order]
+
+
+def analyze(frames, length_ms: int = 0) -> Analysis:
+    """length_ms: real length of the video (the frames only give it to the nearest 1 / FPS)."""
     import numpy as np
     loop_count = frames.shape[0]
-    duration_ms = int(round(loop_count * 1000 / FPS))
+    duration_ms = int(length_ms or round(loop_count * 1000 / FPS))
+    frame_ms = duration_ms / loop_count
     if loop_count < FPS // 2:                         # < 0.5 s: a still image / title card
         return Analysis(duration_ms, [{"at": 0, "pos": 0}], [[0, 0.0]], 0.0, 0.0, 0.0)
     # Ren'Py animations are short loops (1-6 s): tile the loop to >= 12 s, which is exact for a loop
@@ -333,14 +462,13 @@ def analyze(frames) -> Analysis:
 
     # Principal components of the moving area, keep the most rhythmic one
     try:
-        u, sv, _ = np.linalg.svd(x, full_matrices=False)
+        components = _components(x)
     except np.linalg.LinAlgError:
-        u, sv = np.zeros((count, 1)), np.zeros(1)
+        components = [np.zeros(count)]
     freqs = np.fft.rfftfreq(count, d=1 / FPS)
     band = (freqs >= MIN_HZ) & (freqs <= MAX_HZ)
     best = None
-    for k in range(min(3, u.shape[1])):
-        comp = u[:, k] * sv[k]
+    for k, comp in enumerate(components):
         spec = np.fft.rfft(comp)
         power = np.abs(spec) ** 2
         total = power[1:].sum() + 1e-9
@@ -393,7 +521,7 @@ def analyze(frames) -> Analysis:
         length = 0.3 + 0.7 * min(1.0, amp) * (0.35 + 0.65 * min(1.0, float(local_motion[i]) / 0.35))
         half = 50 * length
         pos = 50 + half if top else 50 - half
-        actions.append({"at": int(round(i * 1000 / FPS)), "pos": int(round(np.clip(pos, 0, 100)))})
+        actions.append({"at": int(round(i * frame_ms)), "pos": int(round(np.clip(pos, 0, 100)))})
     if repeats > 1 and len(actions) > 1 and actions[0]["at"] > 0:
         last = {"at": actions[-1]["at"] - duration_ms, "pos": actions[-1]["pos"]}
         actions.insert(0, {"at": 0, "pos": _interp_pos(last, actions[0], 0)})
@@ -402,7 +530,7 @@ def analyze(frames) -> Analysis:
     if actions[0]["at"] > 0:
         actions.insert(0, {"at": 0, "pos": actions[-1]["pos"]})   # loop: start where the end lands
 
-    bpm = 60.0 * main_hz if periodicity >= 0.15 else 60.0 * len(turns) / 2 / max((loop_count if repeats > 1 else count) / FPS, 1e-3)
+    bpm = 60.0 * main_hz * 1000 / FPS / frame_ms if periodicity >= 0.15 else 60000.0 * len(turns) / 2 / max(duration_ms, 1)
 
     # Air pressure: scene intensity (rhythm x motion), smoothed over 3 s, quantised later by the player
     speed_factor = min(1.0, bpm / 150.0)
@@ -414,7 +542,7 @@ def analyze(frames) -> Analysis:
     for i in range(0, count, step):
         level = round(float(intensity[i:i + step].mean()), 3)
         if not air or abs(air[-1][1] - level) >= 0.08:
-            air.append([int(i * 1000 / FPS), level])
+            air.append([int(i * frame_ms), level])
     return Analysis(duration_ms, actions, air or [[0, 0.0]], round(bpm, 1), round(energy, 3), round(periodicity, 3))
 
 
@@ -440,25 +568,38 @@ def to_funscript(result: Analysis, source: str) -> dict:
     }
 
 
-def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "") -> pathlib.Path:
+MAX_IN_MEMORY = 300_000_000   # bigger videos of an archive go through a temporary file
+
+
+@contextlib.contextmanager
+def open_video(video: Video):
+    """Path of a loose video, or the video read from its archive: in memory (no temporary file) when PyAV is there."""
+    if video.entry is None:
+        yield video.path
+        return
+    offset, length, prefix = video.entry
+    if length <= MAX_IN_MEMORY and decoder_available() == "PyAV":
+        with open(video.path, "rb") as f:
+            f.seek(offset)
+            yield io.BytesIO(prefix + f.read(length - len(prefix)))
+        return
+    fd, tmp = tempfile.mkstemp(prefix="f95toy_", suffix=os.path.splitext(video.key)[1])
+    os.close(fd)
+    try:
+        rpa_extract(video.path, video.entry, pathlib.Path(tmp))
+        yield pathlib.Path(tmp)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "", threads: int = 0) -> pathlib.Path:
     """Analyse one video and write its .funscript in out_dir. Returns the script path."""
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / script_name(video.key)
-    if video.entry is None:
-        frames = decode(video.path, ffmpeg)
-    else:
-        suffix = os.path.splitext(video.key)[1]
-        fd, tmp = tempfile.mkstemp(prefix="f95toy_", suffix=suffix)
-        os.close(fd)
-        try:
-            rpa_extract(video.path, video.entry, pathlib.Path(tmp))
-            frames = decode(pathlib.Path(tmp), ffmpeg)
-        finally:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-    result = analyze(frames)
+    with open_video(video) as source:
+        frames, length_ms = decode(source, ffmpeg, threads)
+    result = analyze(frames, length_ms)
     tmp_target = target.with_suffix(".tmp")
     tmp_target.write_text(json.dumps(to_funscript(result, video.key)), encoding="utf-8")
     os.replace(tmp_target, target)
@@ -477,7 +618,7 @@ class Script:
     air: list[tuple[int, float]]
     generated: bool
     path: str = ""
-    outdated: bool = False       # generated by version 1, which could lose strokes: worth making again
+    outdated: bool = False       # generated by an older version (wrong length, lost strokes): to be made again
 
 
 def load_script(path: pathlib.Path) -> Script | None:
@@ -500,20 +641,12 @@ def load_script(path: pathlib.Path) -> Script | None:
     extra = data.get("f95toy") if isinstance(data.get("f95toy"), dict) else {}
     duration = int(extra.get("duration_ms") or times[-1] or 1)
     air = [(int(a[0]), float(a[1])) for a in extra.get("air", []) if isinstance(a, (list, tuple)) and len(a) == 2]
-    return Script(times, pos, max(duration, times[-1], 1), air, bool(extra.get("generator")), str(path), _lost_strokes(extra, len(actions)))
-
-
-def _lost_strokes(extra: dict, count: int) -> bool:
-    """Script made by version 1 with far fewer moves than its own rhythm says."""
-    try:
-        expected = 2 * float(extra["bpm"]) / 60 * float(extra["duration_ms"]) / 1000
-        return extra["generator"] == "F95Checker toygen 1" and float(extra["periodicity"]) >= 0.15 and count - 1 < 0.7 * expected
-    except (KeyError, TypeError, ValueError):
-        return False
+    return Script(times, pos, max(duration, times[-1], 1), air, bool(extra.get("generator")), str(path),
+                  extra.get("generator") in OLD_GENERATORS)
 
 
 def to_make(videos: list[Video], out_dir: pathlib.Path) -> list[Video]:
-    """Animations without a script yet, or whose script lost strokes (version 1)."""
+    """Animations without a script yet, or whose script was made by an older version."""
     todo = []
     for video in videos:
         path = out_dir / script_name(video.key)

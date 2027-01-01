@@ -16,11 +16,15 @@ HD pictures (Ren'Py 8.4 or newer, games made for less than the screen: 1080p, or
     the archives; a loose original is moved to <game folder>\\_f95checker_original first.
     Left as they are: videos with transparency or sound, and videos already at 50 fps or more.
 
+Speed: pictures go to Real-ESRGAN by batches (it used to start, and load its model, for each picture), and while the
+graphics card works on a file the processor prepares the next ones and finishes the previous ones (workers.py).
+
 Everything written is listed in <game folder>\\_f95checker_remaster.json: Undo deletes it and puts the moved
-originals back. Ignored by the install date (it is not a game update). Long: it runs one file at a time,
-can be cancelled and restarted (what is done stays done).
+originals back. Ignored by the install date (it is not a game update). Long: it can be cancelled and restarted (what is done stays done).
 """
 import asyncio
+import collections
+import concurrent.futures
 import contextlib
 import dataclasses
 import json
@@ -45,6 +49,7 @@ from modules import (
     installdate,
     toygen,
     utils,
+    workers,
 )
 
 LOG_PREFIX = "[Remaster]"
@@ -277,6 +282,18 @@ def list_images(game_dir: pathlib.Path) -> list[Media]:
     return _list_media(game_dir, IMAGE_EXTS)
 
 
+NEW_TAG = toygen.NEW_TAG     # a video being made, beside its final place
+
+
+def _sweep(game_dir: pathlib.Path):
+    """Videos half made when the computer was switched off: removed."""
+    for cur, dirs, files in os.walk(game_dir):
+        for name in files:
+            if NEW_TAG + "." in name:
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(cur, name))
+
+
 def list_videos(game_dir: pathlib.Path) -> list[Media]:
     return _list_media(game_dir, tuple(toygen.VIDEO_EXTS))
 
@@ -389,7 +406,7 @@ def video_info(path: pathlib.Path, ffprobe) -> dict:
         return {}
     try:
         proc = subprocess.run([str(ffprobe), "-v", "error", "-show_entries",
-                               "stream=codec_type,codec_name,r_frame_rate,avg_frame_rate,pix_fmt:stream_tags:format=duration",
+                               "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt:stream_tags:format=duration",
                                "-of", "json", str(path)], capture_output=True, timeout=60, **_no_window())
         data = json.loads(proc.stdout or b"{}")
     except Exception:
@@ -413,7 +430,8 @@ def video_info(path: pathlib.Path, ffprobe) -> dict:
     with contextlib.suppress(Exception):
         duration = float((data.get("format") or {}).get("duration") or 0)
     return {"fps": fps, "alpha": alpha, "audio": any(s.get("codec_type") == "audio" for s in streams),
-            "duration": duration, "codec": video.get("codec_name", "")}
+            "duration": duration, "codec": video.get("codec_name", ""),
+            "size": (int(video.get("width") or 0), int(video.get("height") or 0))}
 
 
 def analyse(game: Game) -> Analysis:
@@ -484,6 +502,7 @@ class Job:
     skipped: int = 0
     failed: int = 0
     started: float = 0.0
+    phase_started: float = 0.0  # HD then 60 fps: a picture and a video do not take the same time
     message: str = ""
     drive_full: bool = False
     last_error: str = ""
@@ -522,26 +541,31 @@ def _run(cmd: list, timeout: int, stop=None) -> str:
     return ""
 
 
-def make_hd(media: Media, dst: pathlib.Path, esrgan: pathlib.Path, model: str) -> str:
-    """Picture x4 by Real-ESRGAN, back to exactly x2, same format. '' or an error."""
+def _hd_prepare(media: Media, folder: pathlib.Path, name: str) -> dict:
+    """The picture as <folder>/<name>.png. {'size', 'alpha'} or {'error'}. Small / huge / animated ones: 'skip'."""
+    import io
     from PIL import Image
-    work = pathlib.Path(tempfile.mkdtemp(prefix="f95hd_"))
     try:
-        src = work / ("src" + pathlib.PurePosixPath(media.key).suffix.lower())
-        src.write_bytes(media.read())
-        with Image.open(src) as im:
+        with Image.open(io.BytesIO(media.read())) as im:
             if getattr(im, "is_animated", False):
-                return "skip"
+                return {"error": "skip"}
             size = im.size
             if size[0] < 16 or size[1] < 16 or max(size) * 2 > 8192:
-                return "skip"
+                return {"error": "skip"}
             alpha = im.mode in ("RGBA", "LA", "P") and "A" in im.convert("RGBA").getbands()
-            im.convert("RGBA" if alpha else "RGB").save(work / "in.png")
-        error = _run([esrgan, "-i", work / "in.png", "-o", work / "out.png", "-n", model, "-s", "4"], 900)
-        if error or not (work / "out.png").is_file():
-            return error or "no output"
-        with Image.open(work / "out.png") as big:
-            out = big.convert("RGBA" if alpha else "RGB").resize((size[0] * 2, size[1] * 2), Image.LANCZOS)
+            im.convert("RGBA" if alpha else "RGB").save(folder / f"{name}.png", compress_level=1)
+        return {"size": size, "alpha": alpha}
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _hd_finish(big_path: pathlib.Path, info: dict, dst: pathlib.Path) -> str:
+    """Picture x4 back to exactly x2, same format as the original. '' or an error."""
+    from PIL import Image
+    try:
+        size = info["size"]
+        with Image.open(big_path) as big:
+            out = big.convert("RGBA" if info["alpha"] else "RGB").resize((size[0] * 2, size[1] * 2), Image.LANCZOS)
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(dst.stem + ".f95tmp" + dst.suffix)
         ext = dst.suffix.lower()
@@ -555,67 +579,261 @@ def make_hd(media: Media, dst: pathlib.Path, esrgan: pathlib.Path, model: str) -
         return ""
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
 
 
-def make_60fps(media: Media, dst: pathlib.Path, t: dict) -> tuple[str, dict]:
-    """Video with its in-between frames computed. ('' or an error or 'skip ...', info of the source)."""
-    work = pathlib.Path(tempfile.mkdtemp(prefix="f95fps_"))
-    try:
-        ext = pathlib.PurePosixPath(media.key).suffix.lower()
-        src = work / ("src" + ext)
-        src.write_bytes(media.read())
-        info = video_info(src, t["ffprobe"])
-        if not info:
-            return "skip: unreadable", info
-        if info["fps"] >= MIN_FPS or info["fps"] <= 0:
-            return "skip: already smooth", info
-        if info["alpha"]:
-            return "skip: transparency", info
-        if info["audio"]:
-            return "skip: has sound", info
-        target = round(info["fps"] * 2, 3)
-        if ext in (".webm", ".mkv"):
-            codec = ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-cpu-used", "4", "-deadline", "good"]
-        elif ext in (".mp4", ".m4v", ".mov"):
-            codec = ["-c:v", "libx264", "-crf", "17", "-preset", "medium", "-movflags", "+faststart"]
-        else:
-            return f"skip: {ext} not handled", info
-        out = work / ("out" + ext)
-        if t["rife"]:
-            (work / "in").mkdir()
-            (work / "mid").mkdir()
+def _esrgan(esrgan: pathlib.Path, model: str, src: pathlib.Path, dst: pathlib.Path, stop=None) -> str:
+    """Real-ESRGAN on a picture or on every picture of a folder."""
+    extra = ["-j", f"2:2:{min(6, max(2, workers.cores() // 2))}"] if src.is_dir() else []      # loading:card:saving
+    return _run([esrgan, "-i", src, "-o", dst, "-n", model, "-s", "4", *extra], 900 if not src.is_dir() else 7200, stop)
+
+
+class _HdBatch:
+    """Pictures enlarged together: Real-ESRGAN starts once for all of them."""
+    MAX_FILES = 24
+    MAX_BYTES = 24_000_000          # of source files: a batch stays short enough for Skip and the progress bar
+
+    def __init__(self, items: list[Media], pool):
+        self.items = items
+        self.work = pathlib.Path(tempfile.mkdtemp(prefix="f95hd_"))
+        self.src, self.out = self.work / "in", self.work / "out"
+        self.src.mkdir()
+        self.out.mkdir()
+        self.prepared = [pool.submit(_hd_prepare, m, self.src, f"{n:04d}") for n, m in enumerate(items)]
+        self.finished = []
+
+    def enlarge(self, esrgan: pathlib.Path, model: str, progress):
+        """Blocking. The pictures the batch did not give are tried alone: one bad picture never costs the others."""
+        self.infos = [f.result() for f in self.prepared]
+        wanted = [n for n, info in enumerate(self.infos) if "error" not in info]
+        if not wanted or job.cancel:
+            return
+
+        def stop():
+            with contextlib.suppress(OSError):
+                progress(len(os.listdir(self.out)))
+            return job.cancel
+        error = _esrgan(esrgan, model, self.src, self.out, stop)
+        if error == CANCELLED:
+            return
+        for n in wanted:
+            big = self.out / f"{n:04d}.png"
+            if error or not self._whole(big):
+                with contextlib.suppress(OSError):
+                    big.unlink()
+                alone = _esrgan(esrgan, model, self.src / f"{n:04d}.png", big)
+                if alone == CANCELLED:
+                    return
+                if alone or not big.is_file():
+                    self.infos[n] = {"error": alone or "no output"}
+
+    @staticmethod
+    def _whole(path: pathlib.Path) -> bool:
+        """The picture is there, to its end (PNG: ends with IEND)."""
+        try:
+            with open(path, "rb") as f:
+                f.seek(-12, os.SEEK_END)
+                return f.read()[4:8] == b"IEND"
+        except OSError:
+            return False
+
+    def finish(self, game_dir: pathlib.Path, pool):
+        for n, (media, info) in enumerate(zip(self.items, self.infos)):
+            big = self.out / f"{n:04d}.png"
+            if "error" not in info and big.is_file():
+                self.finished.append((media, pool.submit(_hd_finish, big, info, game_dir / hd_name(media.key))))
+            elif "error" in info:
+                self.finished.append((media, info["error"]))
+
+    def results(self):
+        """[(media, '' / 'skip' / error)], once everything is written. Pictures left out by a Cancel are not in it."""
+        return [(media, f if isinstance(f, str) else f.result()) for media, f in self.finished]
+
+    def close(self):
+        for f in self.prepared:
+            f.cancel()
+        shutil.rmtree(self.work, ignore_errors=True)
+
+
+def _hd_batches(todo: list[Media]):
+    batch, size = [], 0
+    for media in todo:
+        length = media.entry[1] if media.entry else media.path.stat().st_size if media.path.is_file() else 0
+        if batch and (len(batch) >= _HdBatch.MAX_FILES or size + length > _HdBatch.MAX_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(media)
+        size += length
+    if batch:
+        yield batch
+
+
+class _Clip:
+    """A video on its way to 60 fps: prepare (processor), interpolate (graphics card), finish (processor)."""
+
+    def __init__(self, media: Media, dst: pathlib.Path, t: dict):
+        self.media, self.dst, self.t = media, dst, t
+        self.work = pathlib.Path(tempfile.mkdtemp(prefix="f95fps_"))
+        self.ext = pathlib.PurePosixPath(media.key).suffix.lower()
+        self.src, self.out = self.work / ("src" + self.ext), self.work / ("out" + self.ext)
+        self.info: dict = {}
+        self.error = ""
+        self.room = 0.0                     # taken from the budget of temporary files
+        self.written = False                # self.dst is there, for the caller to put in its place
+
+    def codec(self) -> list[str] | None:
+        threads = str(max(2, min(8, workers.cores() // 2)))
+        if self.ext in (".webm", ".mkv"):
+            # realtime 6 with tiles: 4 times faster than good 4, same quality at the same crf (SSIM 0.990 on real games)
+            return ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-row-mt", "1", "-tile-columns", "2", "-threads", threads,
+                    "-cpu-used", "6", "-deadline", "realtime"]
+        if self.ext in (".mp4", ".m4v", ".mov"):
+            return ["-c:v", "libx264", "-crf", "17", "-preset", "fast", "-movflags", "+faststart"]
+        return None
+
+    def prepare(self, budget: workers.Budget | None = None):
+        """Checks the video and, for RIFE, writes its frames."""
+        try:
+            self.src.write_bytes(self.media.read())
+            info = self.info = video_info(self.src, self.t["ffprobe"])
+            if not info:
+                self.error = "skip: unreadable"
+            elif info["fps"] >= MIN_FPS or info["fps"] <= 0:
+                self.error = "skip: already smooth"
+            elif info["alpha"]:
+                self.error = "skip: transparency"
+            elif info["audio"]:
+                self.error = "skip: has sound"
+            elif self.codec() is None:
+                self.error = f"skip: {self.ext} not handled"
+            if self.error or not self.t["rife"]:
+                return
+            # frames as PNG: about 1.6 bytes per pixel, as many as the source + twice as many from RIFE
+            width, height = info.get("size") or (1920, 1080)
+            room = max(1.0, info["duration"] * info["fps"]) * (width or 1920) * (height or 1080) * 1.6 * 3
+            if budget is not None:
+                if not budget.take(room, lambda: job.cancel):
+                    self.error = CANCELLED
+                    return
+                self.room = room
+            (self.work / "in").mkdir()
+            (self.work / "mid").mkdir()
+            png = ["-compression_level", "1", "-pred", "sub", self.work / "in" / "%08d.png"]       # twice as fast as the default
             # every frame as it is: -fps_mode (ffmpeg 5.1+; -vsync was removed in recent versions), -vsync for old ones
-            error = _run([t["ffmpeg"], "-v", "error", "-i", src, "-fps_mode", "passthrough", work / "in" / "%08d.png"], 1800)
+            error = _run([self.t["ffmpeg"], "-v", "error", "-i", self.src, "-fps_mode", "passthrough", *png], 1800)
             if error and ("fps_mode" in error or "Option not found" in error or "Unrecognized option" in error):
-                error = _run([t["ffmpeg"], "-v", "error", "-y", "-i", src, "-vsync", "0", work / "in" / "%08d.png"], 1800)
-            if not error:
-                # the release ships only the rife-v4.6 model (better and lighter): use it when it sits next to the exe
-                model = pathlib.Path(t["rife"]).parent / "rife-v4.6"
-                error = _run([t["rife"], "-i", work / "in", "-o", work / "mid", *(["-m", model] if model.is_dir() else [])], 3600)
-            if not error:
-                error = _run([t["ffmpeg"], "-v", "error", "-y", "-framerate", str(target), "-i", work / "mid" / "%08d.png",
-                              *codec, "-pix_fmt", "yuv420p", out], 3600)
-        else:
-            # last frame repeated once so the last in-between frames exist, then cut at the original length
-            # (same length = same loop timing for the game and the toy scripts)
-            vf = f"tpad=stop_mode=clone:stop=2,minterpolate=fps={target}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
-            if info["duration"]:
-                vf += f",trim=end_frame={round(info['duration'] * info['fps']) * 2}"
-            error = _run([t["ffmpeg"], "-v", "error", "-y", "-i", src, "-vf", vf, *codec, "-pix_fmt", "yuv420p", "-an", out], 3600)
-        if error or not out.is_file():
-            return error or "no output", info
-        new = video_info(out, t["ffprobe"])
-        if not new or (info["duration"] and abs(new["duration"] - info["duration"]) > max(0.1, info["duration"] * 0.03)):
-            return f"length changed ({info['duration']:.2f}s -> {new.get('duration', 0):.2f}s): not used", info
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(out), str(dst))
-        return "", info
-    except Exception as exc:
-        return f"{type(exc).__name__}: {exc}", {}
+                error = _run([self.t["ffmpeg"], "-v", "error", "-y", "-i", self.src, "-vsync", "0", *png], 1800)
+            self.error = error
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def interpolate(self):
+        """RIFE, one video at a time: the graphics card."""
+        if self.error or not self.t["rife"]:
+            return
+        # the release ships only the rife-v4.6 model (better and lighter): use it when it sits next to the exe
+        model = pathlib.Path(self.t["rife"]).parent / "rife-v4.6"
+        threads = ["-j", f"2:2:{min(8, max(2, workers.cores() // 2))}"]      # loading:card:saving (saving was the slow part)
+        self.error = _run([self.t["rife"], "-i", self.work / "in", "-o", self.work / "mid", *threads,
+                           *(["-m", model] if model.is_dir() else [])], 3600)
+        if not self.error:
+            shutil.rmtree(self.work / "in", ignore_errors=True)
+
+    def finish(self):
+        """The new video, checked and put in its place."""
+        if self.error:
+            return
+        try:
+            info, target = self.info, round(self.info["fps"] * 2, 3)
+            if self.t["rife"]:
+                error = _run([self.t["ffmpeg"], "-v", "error", "-y", "-framerate", str(target), "-i", self.work / "mid" / "%08d.png",
+                              *self.codec(), "-pix_fmt", "yuv420p", self.out], 3600)
+            else:
+                # last frame repeated once so the last in-between frames exist, then cut at the original length
+                # (same length = same loop timing for the game and the toy scripts)
+                vf = f"tpad=stop_mode=clone:stop=2,minterpolate=fps={target}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
+                if info["duration"]:
+                    vf += f",trim=end_frame={round(info['duration'] * info['fps']) * 2}"
+                error = _run([self.t["ffmpeg"], "-v", "error", "-y", "-i", self.src, "-vf", vf, *self.codec(),
+                              "-pix_fmt", "yuv420p", "-an", self.out], 3600)
+            if error or not self.out.is_file():
+                self.error = error or "no output"
+                return
+            new = video_info(self.out, self.t["ffprobe"])
+            if not new or (info["duration"] and abs(new["duration"] - info["duration"]) > max(0.1, info["duration"] * 0.03)):
+                self.error = f"length changed ({info['duration']:.2f}s -> {new.get('duration', 0):.2f}s): not used"
+                return
+            self.dst.parent.mkdir(parents=True, exist_ok=True)
+            self.written = True
+            shutil.move(str(self.out), str(self.dst))
+        except Exception as exc:
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def close(self, budget: workers.Budget | None = None, lost=False):
+        """lost: nobody will take the new video (Cancel, F95Checker closed): no file left in the game."""
+        shutil.rmtree(self.work, ignore_errors=True)
+        if lost and self.written:
+            with contextlib.suppress(OSError):
+                self.dst.unlink()
+        if budget is not None and self.room:
+            budget.give(self.room)
+            self.room = 0.0
+
+
+def _smooth_clips(todo: list[Media], dst_of, t: dict, full=lambda: False):
+    """Generator of finished _Clip, in the order they end. full() true: no new video, those started are finished.
+    RIFE works on one video while the next ones are prepared and the previous ones encoded. Without RIFE (ffmpeg's
+    interpolation uses one core), several videos at once."""
+    free = 20e9
+    with contextlib.suppress(OSError):
+        free = shutil.disk_usage(tempfile.gettempdir()).free
+    budget = workers.Budget(min(24e9, free * 0.4))
+    encoders = max(1, workers.cores() // 6) if t["rife"] else max(1, workers.cores() // 2)
+    wait = concurrent.futures.wait
+    first = concurrent.futures.FIRST_COMPLETED
+    queue, ready = collections.deque(todo), collections.deque()
+    preparing, finishing, clips = {}, {}, set()
+    before, after = workers.pool(2, "fps-prepare"), workers.pool(encoders, "fps-encode")
+    try:
+        while (queue or preparing or ready or finishing) and not job.cancel:
+            while queue and len(preparing) + len(ready) < 2 + (0 if t["rife"] else encoders):
+                if full():
+                    queue.clear()
+                    break
+                media = queue.popleft()
+                clip = _Clip(media, dst_of(media), t)
+                clips.add(clip)
+                preparing[before.submit(clip.prepare, budget)] = clip
+            if ready and len(finishing) < encoders + 1:
+                clip = ready.popleft()
+                clip.interpolate()
+                finishing[after.submit(clip.finish)] = clip
+            elif preparing or finishing:
+                wait([*preparing, *finishing], timeout=0.5, return_when=first)
+            for future in [f for f in preparing if f.done()]:
+                clip = preparing.pop(future)
+                if clip.error:
+                    clip.close(budget)
+                    clips.discard(clip)
+                    yield clip
+                else:
+                    ready.append(clip)
+            for future in [f for f in finishing if f.done()]:
+                clip = finishing.pop(future)
+                clip.close(budget)
+                clips.discard(clip)
+                yield clip
+        if job.cancel:                       # the tools are being stopped (see _run): what was finished is kept
+            for future, clip in finishing.items():
+                future.result()
+                if not clip.error:
+                    clip.close(budget)
+                    clips.discard(clip)
+                    yield clip
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        before.shutdown(wait=True, cancel_futures=True)
+        after.shutdown(wait=True, cancel_futures=True)
+        for clip in clips:
+            clip.close(lost=True)
 
 
 def _drive_full(root: pathlib.Path, target=None) -> bool:
@@ -632,7 +850,7 @@ def _drive_full(root: pathlib.Path, target=None) -> bool:
 
 
 def _process(game: Game, hd: bool, fps: bool):
-    """Blocking, one file at a time. Writes the manifest after each file (cancel / crash = what is done stays)."""
+    """Blocking. Writes the manifest after each file (cancel / crash = what is done stays)."""
     exe = installdate._main_exe(game)
     root, game_dir = exe.parent, exe.parent / "game"
     t = tools()
@@ -653,67 +871,60 @@ def _process(game: Game, hd: bool, fps: bool):
         job.phase = "Listing the pictures..."
         images = list_images(game_dir)
         todo = [m for m in images if not (game_dir / hd_name(m.key)).is_file()]
-        job.done, job.total = 0, len(todo)
+        job.done, job.total, job.phase_started = 0, len(todo), time.time()
         job.phase = "HD pictures"
         if todo:
             (game_dir / OVERSAMPLE_FILE).write_text(OVERSAMPLE_SCRIPT, encoding="utf-8")
             record(f"game/{OVERSAMPLE_FILE}")
-        for media in todo:
-            if job.cancel or _drive_full(root):
-                return
-            dst = game_dir / hd_name(media.key)
-            error = make_hd(media, dst, t["esrgan"], model)
-            if job.cancel and error:
-                return                      # Cancel / Skip: this picture is made again next time
-            if error == "skip":
-                job.skipped += 1
-            elif error:
-                job.failed += 1
-                job.last_error = f"{media.key}: {error}"
-                _log(f"'{game.name}': {media.key}: {error}")
-            else:
-                job.made += 1
-                record(dst.relative_to(root).as_posix())
-            job.done += 1
+        _process_hd(game, root, game_dir, todo, t["esrgan"], model, data, files)
+        _log_pace(game, "pictures")
+        if job.cancel or job.drive_full:
+            return
     if fps:
         job.phase = "Listing the animations..."
+        _sweep(game_dir)
         videos = list_videos(game_dir)
         done_videos = set(data.get("videos_done", []))
         todo = [v for v in videos if v.key.lower() not in done_videos]
-        job.done, job.total = 0, len(todo)
+        job.done, job.total, job.phase_started = 0, len(todo), time.time()
         job.phase = "60 fps animations" + ("" if t["rife"] else " (ffmpeg motion interpolation)")
-        for media in todo:
-            if job.cancel or _drive_full(root):
-                return
-            if media.entry is None:
-                # loose original: the new video is made beside it, the original is moved aside only once it is ready
+        if _drive_full(root):
+            return
+
+        def dst_of(media: Media) -> pathlib.Path:
+            # made beside its final place, which it takes once it is ready. Loose original: moved aside then.
+            # Inside an archive: the new one is loose at the same path, Ren'Py takes it first
+            final = final_of(media)
+            return final.with_name(final.stem + NEW_TAG + final.suffix)
+
+        def final_of(media: Media) -> pathlib.Path:
+            return media.path if media.entry is None else game_dir / media.key
+        for clip in _smooth_clips(todo, dst_of, t, lambda: _drive_full(root)):
+            media, error = clip.media, clip.error
+            if not error and media.entry is None:
                 dst = media.path
                 rel = dst.relative_to(root).as_posix()
-                tmp_dst = dst.with_name(dst.stem + ".f95new" + dst.suffix)
-                error, info = make_60fps(media, tmp_dst, t)
-                if not error:
-                    aside = root / ORIGINALS_DIR / rel
-                    try:
-                        aside.parent.mkdir(parents=True, exist_ok=True)
-                        os.replace(dst, aside)
-                    except OSError as exc:
-                        error = f"original not moved (game running?): {exc}"
-                    else:
-                        os.replace(tmp_dst, dst)
-                        record(rel, moved=rel)
-                if error:
-                    with contextlib.suppress(OSError):
-                        tmp_dst.unlink()
-                if job.cancel and error:
-                    return                  # Cancel / Skip: this video is tried again next time
-            else:
-                # inside an archive: the new video is written loose at the same path, Ren'Py takes it first
-                dst = game_dir / media.key
-                error, info = make_60fps(media, dst, t)
-                if job.cancel and error:
-                    return                  # Cancel / Skip: this video is tried again next time
-                if not error:
-                    record(dst.relative_to(root).as_posix())
+                aside = root / ORIGINALS_DIR / rel
+                try:
+                    aside.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(dst, aside)
+                except OSError as exc:
+                    error = f"original not moved (game running?): {exc}"
+                else:
+                    os.replace(clip.dst, dst)
+                    record(rel, moved=rel)
+            elif not error:
+                final = final_of(media)
+                record(final.relative_to(root).as_posix())      # listed first: Undo knows it whatever happens
+                try:
+                    os.replace(clip.dst, final)
+                except OSError as exc:
+                    error = str(exc)
+            if error:
+                with contextlib.suppress(OSError):
+                    clip.dst.unlink()
+            if job.cancel and error:
+                continue                    # Cancel / Skip: this video is tried again next time
             if error.startswith("skip"):
                 job.skipped += 1
             elif error:
@@ -727,6 +938,71 @@ def _process(game: Game, hd: bool, fps: bool):
             data.setdefault("videos_done", []).append(media.key.lower())
             save_manifest(root, data)
             job.done += 1
+        _log_pace(game, "animations")
+
+
+def _log_pace(game: Game, what: str):
+    seconds = max(0.1, time.time() - job.phase_started)
+    if job.done:
+        _log(f"'{game.name}': {job.done} {what} in {seconds:.0f} s ({job.done / seconds * 60:.1f} per minute)")
+
+
+def _process_hd(game: Game, root: pathlib.Path, game_dir: pathlib.Path, todo: list, esrgan, model: str, data: dict, files: set):
+    """Blocking. Pictures by batches: the next one is prepared and the previous one written while the card enlarges this one."""
+    def settle(batch: _HdBatch):
+        results = batch.results()
+        written = {media.key for media, error in results if not error}
+        for media in batch.items:                # listed in advance, but not written (error, Cancel)
+            rel = (game_dir / hd_name(media.key)).relative_to(root).as_posix()
+            if media.key not in written and rel in planned and rel in files:
+                files.discard(rel)
+                data["files"].remove(rel)
+        for media, error in results:
+            if error:
+                if error == "skip":
+                    job.skipped += 1
+                else:
+                    job.failed += 1
+                    job.last_error = f"{media.key}: {error}"
+                    _log(f"'{game.name}': {media.key}: {error}")
+            else:
+                job.made += 1
+        base[0] += len(results)
+        job.done = base[0]
+        save_manifest(root, data)
+        batch.close()
+
+    planned, base = set(), [0]
+    pool = workers.pool(min(8, workers.cores()), "hd")
+    batches = _hd_batches(todo)
+    ahead, behind = collections.deque(), collections.deque()
+    try:
+        while True:
+            while len(ahead) < 2 and (items := next(batches, None)):
+                ahead.append(_HdBatch(items, pool))
+            if not ahead or job.cancel or _drive_full(root):
+                break
+            batch = ahead.popleft()
+            shown = base[0] + sum(len(b.items) for b in behind)
+            behind.append(batch)
+            batch.enlarge(esrgan, model, lambda n: setattr(job, "done", max(job.done, shown + n)))
+            # listed before they are written: Undo removes them even after a crash in the middle
+            for media, info in zip(batch.items, batch.infos):
+                rel = (game_dir / hd_name(media.key)).relative_to(root).as_posix()
+                if "error" not in info and rel not in files:
+                    planned.add(rel)
+                    files.add(rel)
+                    data["files"].append(rel)
+            save_manifest(root, data)
+            batch.finish(game_dir, pool)
+            while len(behind) > 1:
+                settle(behind.popleft())
+        while behind:
+            settle(behind.popleft())
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)       # before the folders go: nobody writes in them any more
+        for batch in [*ahead, *behind]:
+            batch.close()
 
 
 async def start(game: Game, hd: bool, fps: bool):
@@ -801,7 +1077,7 @@ def _batch_plan(games: list, hd: bool, fps: bool) -> list:
 
 
 async def start_all(games: list, hd: bool, fps: bool):
-    """One game after the other, one file at a time. Cancel stops at once (the current file is made again next time);
+    """One game after the other. Cancel stops at once (the current file is made again next time);
     Skip goes on with the next game; Start again resumes."""
     if job.running or batch.running:
         return
@@ -875,7 +1151,7 @@ def open_all_popup():
 
     def content():
         t = tools()
-        imgui.text_disabled("Every Ren'Py game of the library, one after the other, one file at a time, in the background.\n"
+        imgui.text_disabled("Every Ren'Py game of the library, one after the other, in the background.\n"
                             "The games' files stay as they are: each game's Undo (right click > HD & 60 fps...) removes what was added.\n"
                             "Very long for a big library: close F95Checker or Cancel any time, Start again resumes where it stopped.")
         imgui.separator()
@@ -965,7 +1241,7 @@ def open_popup(game: Game):
         a = state["a"]
         t = tools()
         imgui.text_disabled("Improves the game's own pictures and animations once, in the background. The game's files stay\n"
-                            "as they are: what is added can be removed with Undo. One file at a time: long for big games.")
+                            "as they are: what is added can be removed with Undo. Long for big games: the time left is shown.")
         if a is None:
             imgui.text("Looking at the game...")
             return
@@ -998,10 +1274,8 @@ def open_popup(game: Game):
         imgui.separator()
         running_here = job.running and job.game_id == game.id
         if running_here:
-            elapsed = time.time() - job.started
-            eta = ""
-            if job.done and job.total:
-                eta = f", about {int(elapsed / job.done * (job.total - job.done) / 60) + 1} min left"
+            left = workers.time_left(job.done, job.total, job.phase_started, time.time())
+            eta = f", {left}" if left else ""
             imgui.text(f"{job.phase}: {job.done}/{job.total}{eta}  ({job.made} made, {job.skipped} kept, {job.failed} failed)")
             if batch.running:
                 # this game is the current one of "every game": skipped, the others go on

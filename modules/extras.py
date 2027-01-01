@@ -335,6 +335,16 @@ def setup():
         yield
     finally:
         _stop_hotkey()
+        _stop_jobs()
+
+
+def _stop_jobs():
+    """F95Checker closes: the long jobs stop now and clean up behind them. What is done is kept, they go on next time."""
+    from modules import depth, remaster, toy
+    remaster.cancel_all()
+    depth.job.cancel = True
+    if toy.gen_job:
+        toy.gen_job.cancel = True
 
 
 # ---------------------------------------------------------------------------

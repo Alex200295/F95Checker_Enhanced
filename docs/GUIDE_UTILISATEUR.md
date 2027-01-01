@@ -226,7 +226,8 @@ Intiface Central launches*, allume ton jouet, *Devices → Start Scanning*. Puis
 
 - **Jeux Ren'Py** : un petit script dit à F95Checker quelle animation est à l'écran ; le jouet suit un script généré à
   partir du mouvement de cette animation (une pulsation par va-et-vient). **Scripts: Generate all** prépare tous les
-  jeux à l'avance (des heures, sur plusieurs cœurs) ; sinon chaque animation est analysée la première fois qu'elle
+  jeux à l'avance, en commençant par les derniers lancés (long : le temps restant est affiché ; processeur et carte
+  graphique) ; sinon chaque animation est analysée la première fois qu'elle
   s'affiche.
 - **Unity / Unreal** : les vibrations de manette, via Intiface Game Haptics Router (pas pour The Handy et les autres strokers : le son). **Autres jeux** : suit le son.
 - **Va-et-vient** (The Handy, Keon…) : suivent les positions du script.

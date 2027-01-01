@@ -1,3 +1,16 @@
+## 11.2.1.9
+
+### Added:
+- **Generated scripts**, faster: every core of the processor is used, and the graphics card decodes animations too (tested first in its own process, and used only if it gives the same pictures as the processor). Generate all starts with the games you played last. Toy panel > Connection & safety: a box turns the graphics card off
+- **60 fps** (RIFE), faster: the graphics card no longer waits. While it works on a video, the next ones are prepared and the previous one is encoded, 4 times faster at the same quality
+- **HD pictures**, faster: Real-ESRGAN is started once for 24 pictures instead of once per picture
+- **3D & living pictures**, faster: several pictures are prepared and written at once
+- The time left is shown for the scripts, and is now right for HD & 60 fps
+
+### Fixed:
+- **Generated scripts had the wrong length** for most animations that are not at 20 fps: up to 1.8 times too long at 60 fps, twice too short at 10 fps. The toy drifted away from the picture. Every generated script is made again: click Generate all once, or let them be made again one by one while you play. Your own scripts are never touched
+- F95Checker closed during HD & 60 fps: a half-made video could stay in the game's folder
+
 ## 11.2.1.8
 
 ### Added:

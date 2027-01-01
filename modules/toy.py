@@ -40,6 +40,7 @@ import os
 import pathlib
 import random
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -61,6 +62,7 @@ from modules import (
     msgbox,
     toygen,
     utils,
+    workers,
 )
 
 LOG_PREFIX = "[Toy]"
@@ -82,6 +84,7 @@ DEFAULT_SETTINGS = {
     "intiface_path": "",
     "ghr_path": "",
     "ffmpeg_path": "",
+    "gpu_decode": True,         # scripts: the graphics card decodes animations too, if it gives the same pictures
     "max_vibe": 0.70,               # caps, 0..1 of the toy's maximum
     "max_air": 0.60,
     "soft_start_s": 4.0,
@@ -847,7 +850,7 @@ def _native_load():
 def _native_save():
     try:
         tmp = _native_file().with_suffix(".tmp")
-        tmp.write_text(json.dumps({str(k): list(v) for k, v in _native_cache.items()}), encoding="utf-8")
+        tmp.write_text(json.dumps({str(k): list(v) for k, v in dict(_native_cache).items()}), encoding="utf-8")
         os.replace(tmp, _native_file())
     except OSError as exc:
         _log(f"Cannot save {_native_file().name}: {exc}")
@@ -1210,6 +1213,7 @@ class GenJob:
     games_total: int = 0        # generate_all_scripts only
     games_done: int = 0
     made: int = 0               # scripts written, all games
+    started: float = 0.0
 
 
 gen_job: GenJob | None = None
@@ -1238,17 +1242,14 @@ async def generate_scripts(game: Game, regenerate=False):
         todo = videos if regenerate else await loop.run_in_executor(None, toygen.to_make, videos, out)
         job.total = len(todo)
         job.message = f"{len(videos)} animations, {len(todo)} to analyse ({decoder})"
-        for video in todo:
-            if job.cancel:
-                job.message = f"Cancelled after {job.done} scripts."
-                break
-            job.current = video.key
-            try:
-                await loop.run_in_executor(None, toygen.generate, video, out, settings()["ffmpeg_path"])
-            except Exception as exc:
-                job.failed += 1
-                _log(f"Script for {video.key} failed: {exc}")
-            job.done += 1
+        job.started = time.monotonic()
+        pool = workers.pool(gen_workers(), "toygen")
+        try:
+            await _generate_many(job, game, todo, out, pool)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        if job.cancel:
+            job.message = f"Cancelled after {job.done} scripts."
         else:
             job.message = f"Done: {job.done - job.failed} scripts made, {job.failed} failed."
         engine.scripts.clear()
@@ -1259,8 +1260,55 @@ async def generate_scripts(game: Game, regenerate=False):
 
 
 def gen_workers() -> int:
-    """Animations analysed at once by "Generate for all games": half the CPU threads (the GUI stays smooth), 1..6."""
-    return max(1, min(6, (os.cpu_count() or 2) // 2))
+    """Animations analysed at once: one per core (each on a single thread, low priority: the GUI stays smooth),
+    plus those the graphics card decodes."""
+    return min(16, workers.cores()) + toygen.GPU_VIDEOS
+
+
+class _Stopped(Exception):
+    pass
+
+
+async def _generate_many(job: GenJob, game: Game, todo: list, out: pathlib.Path, pool):
+    """Scripts of the animations of one game, several at once."""
+    loop = asyncio.get_running_loop()
+    ffmpeg = settings()["ffmpeg_path"]
+    toygen.use_gpu = bool(settings()["gpu_decode"])
+    if todo and toygen.use_gpu:
+        def check():
+            with toygen.open_video(sorted(todo, key=lambda v: v.size)[len(todo) // 2]) as source:
+                return toygen.check_gpu(source, shlex.split(globals.start_cmd))
+        with contextlib.suppress(Exception):
+            if toygen._gpu_device is None and toygen.decoder_available(ffmpeg) == "PyAV":
+                device = await loop.run_in_executor(pool, check)
+                _log(f"Animations decoded by the processor{f' and the graphics card ({device})' if device else ''}")
+    started = time.monotonic()
+
+    def one(video):
+        if job.cancel:
+            raise _Stopped
+        job.current = game.name if job.game_id == 0 else video.key
+        return toygen.generate(video, out, ffmpeg, 1)
+    futures = [loop.run_in_executor(pool, one, video) for video in todo]
+    for future in asyncio.as_completed(futures):
+        try:
+            await future
+            job.made += 1
+        except (_Stopped, asyncio.CancelledError):
+            continue
+        except Exception as exc:
+            job.failed += 1
+            _log(f"Script for {game.name} failed: {exc}")
+        job.done += 1
+        if job.cancel:
+            for pending in futures:
+                pending.cancel()
+            break
+    for future in futures:                       # cancelled ones: nobody waits for them
+        if future.done() and not future.cancelled():
+            future.exception()
+    if todo and (seconds := time.monotonic() - started) > 1:
+        _log(f"{game.name}: {job.done} animations in {seconds:.0f} s ({job.done / seconds * 60:.0f} per minute)")
 
 
 async def generate_all_scripts():
@@ -1272,44 +1320,36 @@ async def generate_all_scripts():
     job = gen_job = GenJob(0, message="Looking for Ren'Py games...")
     loop = asyncio.get_running_loop()
     ffmpeg = settings()["ffmpeg_path"]
-    pool = concurrent.futures.ThreadPoolExecutor(gen_workers(), thread_name_prefix="toygen")
+    pool = workers.pool(gen_workers(), "toygen")
+    lister = workers.pool(2, "toygen-list")
     try:
         decoder = toygen.decoder_available(ffmpeg)
         if not decoder:
             job.message = "No video decoder: install PyAV (pip install av) or ffmpeg, or set the ffmpeg path."
             return
         games = sorted((g for g in globals.games.values() if is_enabled(g.id) and engine_of(g) == "Ren'Py"),
-                       key=lambda g: g.name.lower())
+                       key=lambda g: (-g.last_launched.value, g.name.lower()))       # the ones you play first
         job.games_total = len(games)
+        job.started = time.monotonic()
         _log(f"Scripts for all games: {len(games)} Ren'Py game(s), {gen_workers()} at once ({decoder})")
-        for game in games:
+
+        def find(game):
+            """Animations of a game still to do: looked for while the previous games are worked on."""
+            if job.cancel:
+                return []
+            game_dir = game_dir_of(game)
+            if game_dir is None or resolve_mode(game) != "B":
+                return []
+            return toygen.to_make(toygen.list_videos(game_dir), scripts_dir(game.id))
+        found = [loop.run_in_executor(lister, find, game) for game in games]
+        for game, listing in zip(games, found):
             if job.cancel:
                 break
             job.current, job.done, job.total = game.name, 0, 0
             try:
-                game_dir = game_dir_of(game)
-                mode = await loop.run_in_executor(None, resolve_mode, game) if game_dir is not None else ""
-                if mode != "B":
-                    continue
-                videos = await loop.run_in_executor(None, toygen.list_videos, game_dir)
-                out = scripts_dir(game.id)
-                todo = await loop.run_in_executor(None, toygen.to_make, videos, out)
+                todo = await listing
                 job.total = len(todo)
-                futures = [loop.run_in_executor(pool, toygen.generate, video, out, ffmpeg) for video in todo]
-                for future in asyncio.as_completed(futures):
-                    try:
-                        await future
-                        job.made += 1
-                    except asyncio.CancelledError:
-                        pass
-                    except Exception as exc:
-                        job.failed += 1
-                        _log(f"Script for {game.name} failed: {exc}")
-                    job.done += 1
-                    if job.cancel:
-                        for pending in futures:
-                            pending.cancel()
-                        break
+                await _generate_many(job, game, todo, scripts_dir(game.id), pool)
                 engine.scripts.clear()
                 _count_cache.pop(game.id, None)
             except Exception as exc:
@@ -1321,6 +1361,7 @@ async def generate_all_scripts():
         _log(job.message)
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+        lister.shutdown(wait=False, cancel_futures=True)
         job.running = False
         job.current = ""
 
@@ -2160,6 +2201,9 @@ def _draw_panel():
             found = finder()
             imgui.text_disabled(f"    -> {found or 'not found'}")
         imgui.text_disabled(f"Video decoder for scripts: {toygen.decoder_available(s['ffmpeg_path']) or 'none'}")
+        changed, value = imgui.checkbox("Graphics card helps to make the scripts (tested first, then used if it gives the same result)###toy_gpu", s["gpu_decode"])
+        if changed:
+            s["gpu_decode"], dirty = value, True
         imgui.text("Live test (moves the toy, caps apply):")
         changed_v, st["test_vibe"] = _slider("Vibration###toy_tv", st["test_vibe"], 0.0, 1.0, "%.2f", width)
         changed_a, st["test_air"] = _slider("Air###toy_ta", st["test_air"], 0.0, 1.0, "%.2f", width)
@@ -2275,7 +2319,8 @@ def _draw_game_section(game: Game, width: float):
         imgui.text(f"Scripts: {count} generated in {folder}")
         job = gen_job if gen_job and gen_job.game_id == game.id else None
         if job and job.running:
-            imgui.text(f"Analysing {job.done}/{job.total}  {job.current[-50:]}")
+            left = workers.time_left(job.done, job.total, job.started, time.monotonic())
+            imgui.text(f"Analysing {job.done}/{job.total}  {left or job.current[-50:]}")
             if imgui.button("Cancel###toy_gen_cancel"):
                 job.cancel = True
         else:

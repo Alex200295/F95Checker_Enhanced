@@ -5181,7 +5181,7 @@ class MainGUI():
                 ("3D pictures:", "depth", "Every Ren'Py 8.1+ game: depth maps for living pictures and 3D side by side (Shift+P in the game).",
                  depth.open_all_popup),
                 ("HD & 60 fps:", "remaster", "Every Ren'Py game: HD pictures (8.4+ games under 1080p) and smoother animations (x2 fps),\n"
-                                             "one file at a time in the background. Undo per game (right click > HD & 60 fps...).", remaster.open_all_popup),
+                                             "in the background. Undo per game (right click > HD & 60 fps...).", remaster.open_all_popup),
                 ("Settings:", "settings", "Slideshow, shelf, banners, colours, cheats, Ren'Py preferences, Lossless Scaling,\n"
                                           "Real-ESRGAN, discretion key, PIN lock...", self.open_library_settings),
             ):
