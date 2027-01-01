@@ -252,11 +252,11 @@ def bring_from(game: Game, folder: pathlib.Path) -> str:
 
 
 def count(game: Game) -> int:
-    n = 0
+    slots = set()                                       # the same slot is often in both places
     for folder in storyindex.save_dirs(game):
         with contextlib.suppress(OSError):
-            n = max(n, sum(1 for p in folder.glob("*.save") if not p.stem.startswith("_")))
-    return n
+            slots.update(p.stem for p in folder.glob("*.save") if not p.stem.startswith("_"))
+    return len(slots)
 
 
 # ---------------------------------------------------------------------------
@@ -284,13 +284,16 @@ def open_popup(game: Game):
         state["saves"], state["pinned"] = saves, pinned(game)
         state["older"] = await loop.run_in_executor(None, older_versions, game)
         state["busy"] = False
+        globals.popup_stack_changed = True              # nothing is drawn while the mouse does not move
         index = await loop.run_in_executor(None, storyindex.load_index, game.id)
         for save in saves:
             thumb = await loop.run_in_executor(None, thumbnail, save)
             if thumb is not None:
                 state["images"][save.digest] = thumb
+                globals.popup_stack_changed = True
         for save in saves:                              # where each save is in the story (slower)
             save.position = await loop.run_in_executor(None, storyindex.save_position, save.path, index)
+            globals.popup_stack_changed = True
 
     def run(func, *args):
         async def task():
@@ -341,9 +344,15 @@ def open_popup(game: Game):
             imgui.text_colored(state["msg"], 0.4, 0.85, 0.4)
         imgui.separator()
         width = scaled(200)
-        avail = imgui.get_content_region_available_width()
-        per_row = max(1, int(avail // (width + scaled(14))))
-        imgui.begin_child("###sv_list", 0, scaled(520), border=False)
+        # Popups stop at 90% of F95Checker's window: up to 5 saves per row, the pinned ones and the Ok button stay in sight
+        style, size = imgui.get_style(), imgui.io.display_size
+        room = size.x * 0.9 - 2 * style.window_padding.x - style.scrollbar_size - scaled(4)
+        per_row = max(1, min(5, int(room // (width + scaled(14)))))
+        below = imgui.get_frame_height() + 4 * style.item_spacing.y + style.window_padding.y + scaled(4)
+        if state["pinned"]:
+            below += (min(len(state["pinned"]), 5) + 1) * imgui.get_text_line_height_with_spacing() + style.item_spacing.y
+        list_h = max(scaled(200), min(scaled(620), size.y * 0.9 - imgui.get_cursor_pos_y() - below))
+        imgui.begin_child("###sv_list", per_row * (width + scaled(14)) + style.scrollbar_size, list_h, border=False)
         for i, save in enumerate(saves):
             if i % per_row:
                 imgui.same_line(spacing=scaled(14))

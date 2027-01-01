@@ -484,6 +484,8 @@ class MainGUI():
                 )
         threading.excepthook = syncexcepthook
         def asyncexcepthook(future: asyncio.Future):
+            if globals.popup_stack:
+                globals.popup_stack_changed = True  # A popup may be waiting for this result: draw it even if the mouse does not move
             try:
                 exc = future.exception()
             except concurrent.futures.CancelledError:
@@ -4614,7 +4616,7 @@ class MainGUI():
                 draw_settings_label("Walkthrough:", "Ren'Py games with cheats on: what each choice changes (points, flags, route), read from\n"
                                     "the game's scripts. Passive: shown after you choose. Hints: next to each choice. Off: none.")
                 modes = list(storyindex.WALKTHROUGH_MODES)
-                imgui.set_next_item_width(right_width * 0.6)
+                imgui.set_next_item_width(right_width)
                 changed, value = imgui.combo("###lt_walkthrough", modes.index(storyindex.walkthrough_mode()),
                                              ["Off", "Passive (after the choice)", "Hints (next to each choice)"])
                 if changed:

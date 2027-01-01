@@ -867,7 +867,6 @@ def _status(game: Game) -> dict:
     s["toy"] = toy.toy_display(game) if toy.is_enabled(game.id) else "off"
     if s["renpy"]:
         from modules import savesman, storyindex
-        s["story"] = storyindex.progress_text_soon(game)
         s["walkthrough"] = storyindex.walkthrough_enabled(game)
         s["saves"] = savesman.count(game)
     _status_cache[game.id] = (now, s)
@@ -949,7 +948,7 @@ def draw_status_tab(gui, game: Game):
         from modules import gallery, savesman, storyindex
         row("Walkthrough", f"{storyindex.walkthrough_mode()} (with the cheats)" if s.get("walkthrough") else
             "off" + ("" if s["cheats"] else " (needs the cheats)"), good if s.get("walkthrough") else None)
-        row("Story", s.get("story") or "not read yet (scan, or open What's new)")
+        row("Story", storyindex.progress_text_soon(game) or "not read yet (scan, or open What's new)")
         act("What's new...", lambda: storyindex.open_popup(game), "story")
         row("Saves", f"{s.get('saves', 0)} save(s)")
         act("Open...", lambda: savesman.open_popup(game), "saves")

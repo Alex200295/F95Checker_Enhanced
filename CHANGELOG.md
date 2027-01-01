@@ -1,3 +1,13 @@
+## 11.2.1.5
+
+### Fixed:
+- **Gallery**: the pictures now fill the window (the grid was stuck at 2 columns and the "big view" at about 480 px, whatever the size of the screen), and the Ok button stays in sight
+- **Gallery**: thumbnails stopped loading for good, and the slideshow froze, when the mouse did not move for 3 seconds
+- **Gallery**: a video without a thumbnail shows its file name; the ffmpeg set in the Toy panel is used too
+- **Saves**: up to 5 saves per row, the pinned ones and the Ok button stay in sight
+- "Reading..." stayed on screen until the mouse moved, in every window that reads something first (What's new, Saves, Gallery, Cheat sheet...)
+- Status tab: the number of saves missed those found in only one of Ren'Py's two folders
+
 ## 11.2.1.4
 
 ### Added:

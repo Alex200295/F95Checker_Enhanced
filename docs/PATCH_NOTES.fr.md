@@ -2,6 +2,16 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.5
+
+### Corrigé :
+- **Gallery** : les images remplissent maintenant la fenêtre (la grille restait bloquée à 2 colonnes et la « grande vue » à environ 480 px, quelle que soit la taille de l'écran), et le bouton Ok reste visible
+- **Gallery** : les miniatures cessaient définitivement de se charger, et le diaporama se figeait, si la souris ne bougeait pas pendant 3 secondes
+- **Gallery** : une vidéo sans miniature affiche son nom de fichier ; le ffmpeg indiqué dans le panneau Toy est aussi utilisé
+- **Saves** : jusqu'à 5 saves par ligne, les épinglées et le bouton Ok restent visibles
+- « Reading... » restait affiché jusqu'au prochain mouvement de souris, dans toutes les fenêtres qui lisent d'abord quelque chose (What's new, Saves, Gallery, fiche de triche...)
+- Onglet Status : le nombre de saves oubliait celles présentes dans un seul des deux dossiers de Ren'Py
+
 ## 11.2.1.4
 
 ### Ajouté :

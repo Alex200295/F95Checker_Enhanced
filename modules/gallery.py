@@ -169,7 +169,8 @@ def make_thumb(game_dir: pathlib.Path, game_id: int, item: Item) -> pathlib.Path
                 image.thumbnail((THUMB_SIZE, THUMB_SIZE))
                 image.convert("RGB").save(tmp, "JPEG", quality=82)
         else:
-            ffmpeg = toygen.find_ffmpeg()
+            from modules import remaster
+            ffmpeg = remaster.tools()["ffmpeg"]
             if not ffmpeg:
                 return None
             source = full_file(game_dir, game_id, item)
@@ -238,6 +239,7 @@ def open_popup(game: Game):
     game_dir = storyindex.game_dir_of(game)
     state = {"busy": True, "items": [], "screen": (0, 0), "filter": 0, "thumbs": {}, "view": None,
              "slideshow": False, "next_at": 0.0, "full": {}, "msg": ""}
+    popup = None
     queue: collections.deque = collections.deque()
     queued: set = set()
     helpers: dict[str, object] = {}
@@ -258,20 +260,25 @@ def open_popup(game: Game):
     async def worker():
         import asyncio
         loop = asyncio.get_running_loop()
-        while True:
-            if time.monotonic() - state["drawn"] > 3:   # window closed: pictures copied out of the archives go
-                await loop.run_in_executor(None, clear_full, game.id)
-                return
+        while popup.open:
+            if state["slideshow"] and state["view"] is not None and time.monotonic() >= state["next_at"]:
+                globals.popup_stack_changed = True      # nothing is drawn while the mouse does not move
             if not queue:
                 await asyncio.sleep(0.1)
                 continue
             item = queue.pop()                          # last asked first: what is on screen now
             path = await loop.run_in_executor(None, make_thumb, game_dir, game.id, item)
             state["thumbs"][item.key] = path or False
+            globals.popup_stack_changed = True
+        await loop.run_in_executor(None, clear_full, game.id)       # pictures copied out of the archives go
 
-    state["drawn"] = time.monotonic()
-    async_thread.run(load())
-    async_thread.run(worker())
+    def area(scaled) -> tuple[float, float]:
+        """Room for the pictures: popups stop at 90% of F95Checker's window, the Ok button stays in sight."""
+        style, size = imgui.get_style(), imgui.io.display_size
+        width = min(scaled(1400), size.x * 0.9 - 2 * style.window_padding.x - scaled(4))
+        height = min(scaled(860), size.y * 0.9 - imgui.get_cursor_pos_y() - imgui.get_frame_height()
+                     - 3 * style.item_spacing.y - style.window_padding.y - scaled(4))
+        return max(scaled(240), width), max(scaled(140), height)
 
     def shown_items() -> list[Item]:
         items = state["items"]
@@ -328,9 +335,9 @@ def open_popup(game: Game):
             return
         if state["slideshow"] and time.monotonic() >= state["next_at"]:
             open_view(items, (index + 1) % len(items))
-        avail_w = imgui.get_content_region_available_width()
-        height = scaled(560)
+        avail_w, height = area(scaled)
         if item.kind == "video":
+            height -= imgui.get_frame_height_with_spacing()
             thumb(item, min(avail_w, height * 16 / 9), min(height, avail_w * 9 / 16))
             if imgui.button("Play in your video player###gl_play"):
                 async def play():
@@ -358,11 +365,15 @@ def open_popup(game: Game):
             helper = helpers["full:" + item.key] = imagehelper.ImageHelper(path)
         ratio = (item.size[0] / item.size[1]) if item.size else 16 / 9
         w = min(avail_w, height * ratio)
+        if w < avail_w:                                 # same window for every picture: centered in it
+            imgui.dummy((avail_w - w) / 2, 0)
+            imgui.same_line(spacing=0)
         helper.render(w, w / ratio)
+        imgui.same_line(spacing=0)
+        imgui.dummy((avail_w - w) / 2, 0)
 
     def popup_content():
         scaled = globals.gui.scaled if globals.gui else (lambda x: x)
-        state["drawn"] = time.monotonic()
         if extras.safe_screen_on():
             imgui.text("Hidden while the Safe screen is on (Ctrl+Alt+B turns it off).")
             return
@@ -393,12 +404,12 @@ def open_popup(game: Game):
         if not items:
             imgui.text_disabled("Nothing here." if state["filter"] != 3 else "No favourite yet: open a picture, then Favourite.")
             return
-        width = scaled(220)
+        avail, child_h = area(scaled)
+        room = avail - imgui.get_style().scrollbar_size
+        per_row = max(1, int(room // (scaled(220) + scaled(8))))
+        width = room / per_row - scaled(8)                              # the row fills the window
         height = width * 9 / 16
-        avail = imgui.get_content_region_available_width()
-        per_row = max(1, int(avail // (width + scaled(8))))
-        child_h = scaled(560)
-        imgui.begin_child("###gl_grid", 0, child_h, border=False)
+        imgui.begin_child("###gl_grid", avail, child_h, border=False)
         rows = (len(items) + per_row - 1) // per_row
         row_h = height + imgui.get_style().item_spacing.y
         first = max(0, int(imgui.get_scroll_y() // row_h) - 1)          # only the rows on screen are drawn
@@ -418,7 +429,7 @@ def open_popup(game: Game):
                     thumb(item, width, height)
                     if item.kind == "video":
                         imgui.set_cursor_pos((pos.x + scaled(6), pos.y + scaled(4)))
-                        imgui.text("VIDEO")
+                        imgui.text("VIDEO" if state["thumbs"].get(item.key) else f"VIDEO\n{os.path.basename(item.rel)}")
                     imgui.set_cursor_pos(pos)
                     if imgui.invisible_button(f"###gl_{i}", width, height):      # last item of the cell: layout follows it
                         open_view(items, i)
@@ -426,7 +437,9 @@ def open_popup(game: Game):
             imgui.dummy(1, (rows - last) * row_h)
         imgui.end_child()
 
-    utils.push_popup(
+    popup = utils.push_popup(
         utils.popup, f"Gallery - {game.name}", popup_content,
         buttons=True, closable=True, outside=False, popup_uuid=f"gallery_{game.id}",
     )
+    async_thread.run(load())
+    async_thread.run(worker())
