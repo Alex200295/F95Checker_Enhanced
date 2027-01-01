@@ -1,3 +1,13 @@
+## 11.2.1.7
+
+### Added:
+- An update published while F95Checker is open is now offered without closing it: checked at startup, then every 30 minutes, in the tray too (until now: only after a Refresh, at most every 6 hours). If you answer No, the same version is not offered again until the next start. No message when you are offline
+- **Check for updates** button (click on the version number, bottom right) and in the tray menu
+- Release page: the VirusTotal link of the Windows zip is filled in by itself
+
+### Fixed:
+- A version stuck to the name of the folder (Game0.3.5-pc) was read from its middle (3.5): the local copy looked newer than it is, and its updates were hidden
+
 ## 11.2.1.6
 
 ### Fixed:

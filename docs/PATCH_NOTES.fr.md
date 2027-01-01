@@ -2,6 +2,16 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.7
+
+### Ajouté :
+- Une mise à jour publiée pendant que F95Checker est ouvert est maintenant proposée sans le fermer : vérification au démarrage, puis toutes les 30 minutes, y compris dans la zone de notification (jusqu'ici : seulement après un Refresh, au plus toutes les 6 heures). Si tu réponds No, la même version n'est plus proposée avant le prochain démarrage. Aucun message si tu es hors ligne
+- Bouton **Check for updates** (clic sur le numéro de version, en bas à droite) et dans le menu de la zone de notification
+- Page de la release : le lien VirusTotal du zip Windows se remplit tout seul
+
+### Corrigé :
+- Une version collée au nom du dossier (Game0.3.5-pc) était lue par le milieu (3.5) : la copie locale paraissait plus récente qu'elle ne l'est, et ses mises à jour étaient masquées
+
 ## 11.2.1.6
 
 ### Corrigé :

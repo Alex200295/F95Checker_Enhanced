@@ -314,5 +314,6 @@ jobs:
       - name: "Update release"
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          VT_API_KEY: "${{ secrets.VT_API_KEY }}"  # Optional: sends the zips to VirusTotal
         run: |
           python ./.github/workflow_data/release.py

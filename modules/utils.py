@@ -105,10 +105,29 @@ def is_refreshing():
     return False
 
 
-def start_update_check():
+UPDATE_CHECK_INTERVAL = 30 * 60  # F95Checker Enhanced: an update published while the app is open is found without restarting it
+next_update_check = 0.0
+
+
+def start_update_check(quiet=False, manual=False):
+    """quiet: periodic check (no error popup, a version already offered is not offered again). manual: always answers."""
     from modules import api
+    global next_update_check
+    if globals.last_update_check is None or api.updating:
+        return
+    next_update_check = time.time() + UPDATE_CHECK_INTERVAL
     globals.last_update_check = None
-    update_check = async_thread.run(api.check_updates())
+    async def check():
+        try:
+            answer = await api.check_updates(quiet=quiet, manual=manual)
+        except Exception as exc:
+            if not quiet:
+                raise
+            print(f"Periodic update check failed: {type(exc).__name__}: {exc}")
+            return
+        if manual and answer:
+            push_popup(msgbox.msgbox, "F95Checker update", answer, MsgBox.info)
+    update_check = async_thread.run(check())
     def reset_timer(_):
         if globals.last_update_check is None:
             globals.last_update_check = 0.0

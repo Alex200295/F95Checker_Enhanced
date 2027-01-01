@@ -152,6 +152,7 @@ insecure_ssl_allowed_hosts = (
 )
 
 updating = False
+offered_update = ""  # Last version proposed since the app started: the periodic check does not ask twice
 session: aiohttp.ClientSession = None
 ssl_context: ssl.SSLContext = None
 temp_prefix = "F95Checker-Temp-"
@@ -1344,9 +1345,11 @@ async def github_login():
         )
 
 
-async def check_updates():
+async def check_updates(quiet=False, manual=False) -> str:
+    """Offers the update if there is one. Else returns why not, in words."""
+    global offered_update
     if (globals.self_path / ".git").is_dir():
-        return  # Running from git repo, skip update
+        return "F95Checker is running from its git repository: update it with git."  # Skip update
     res = None
     try:
         asset_url = None
@@ -1363,12 +1366,12 @@ async def check_updates():
             res = json.loads(res)
             globals.last_update_check = time.time()
             if not res.get("workflow_runs"):
-                return  # F95Checker Enhanced: no successful build on the fork yet
+                return "No beta build is available yet."  # F95Checker Enhanced: no successful build on the fork yet
             run = res["workflow_runs"][0]
             latest_name = f"{run['run_number']}"
             update_available = run["run_number"] > globals.build_number
             if not update_available:
-                return
+                return f"You have the latest beta ({globals.version_name})."
             res = await fetch("GET", app_update_beta_artifacts.format(run_id=run["id"]), headers={"Accept": "application/vnd.github+json"})
             res = json.loads(res)
             for artifact in res["artifacts"]:
@@ -1385,17 +1388,19 @@ async def check_updates():
             res = json.loads(res)
             globals.last_update_check = time.time()
             if res.get("message") == "Not Found":
-                return  # F95Checker Enhanced: no release published on the fork yet, nothing to update to
+                return "No version is published yet."  # F95Checker Enhanced: no release on the fork, nothing to update to
             if "tag_name" not in res:
+                if quiet:
+                    return ""
                 utils.push_popup(
                     msgbox.msgbox, "Update check error",
                     "Failed to fetch latest F95Checker release information.\n"
                     "This might be a temporary issue.",
                     MsgBox.warn
                 )
-                return
+                return ""
             if res["prerelease"]:
-                return  # Release is not ready yet
+                return f"Version {res['tag_name']} is being prepared: try again later."  # Release is not ready yet
             latest_name = res["tag_name"]
             latest = latest_name.split(".")
             current = globals.version.split(".")
@@ -1410,7 +1415,7 @@ async def check_updates():
                 update_available = int(lat) > int(cur)
                 break  # If field is bigger then its an update
             if not update_available:
-                return
+                return f"You have the latest version ({globals.version_name})."
             for asset in res["assets"]:
                 if asset["name"].lower().startswith(asset_type):
                     asset_url = asset["browser_download_url"]
@@ -1422,7 +1427,12 @@ async def check_updates():
             changelog_full = res.decode()
 
         if not update_available or not asset_url or not asset_name or not asset_size:
-            return
+            return (
+                f"Version {latest_name} is out, but its file for your system is not ready yet.\n"
+                "It usually comes a few minutes after the release: try again later."
+            )
+        if quiet and latest_name == offered_update:
+            return ""
 
         changelog = ""
         for changes in ("\n" + changelog_full).split("\n## ")[1:]:  # Split by each version's title
@@ -1624,11 +1634,12 @@ try {{
         task = async_thread.run(update_callback())
         task.add_done_callback(update_callback_done)
 
+    offered_update = latest_name
     buttons = {
         f"{icons.check} Yes": update_callback_wrapper,
         f"{icons.cancel} No": None
     }
-    for popup in globals.popup_stack:
+    for popup in list(globals.popup_stack):
         if popup.func is msgbox.msgbox and popup.args[0] == "F95Checker update":
             globals.popup_stack.remove(popup)
             globals.popup_stack_changed = True
@@ -1648,13 +1659,14 @@ try {{
         MsgBox.info,
         buttons=buttons,
         more=changelog,
-        bottom=True
+        bottom=not manual  # Asked with the button: in front of the window it was asked from
     )
     if globals.gui.hidden or not globals.gui.focused:
         notification_proc.notify(
             title="F95Checker update",
             msg="F95Checker has received an update!",
         )
+    return ""
 
 
 async def refresh(*games: Game, full=False, notifs=True, force_archived=False, force_completed=False):

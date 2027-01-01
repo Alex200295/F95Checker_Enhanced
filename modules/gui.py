@@ -1198,6 +1198,8 @@ class MainGUI():
                         time.sleep(1 / 8)  # 8 FPS tray refresh icon
                 if utils.is_refreshing():
                     globals.gui.tray.animate_refresh_icon()
+                elif time.time() > utils.next_update_check:
+                    utils.start_update_check(quiet=True)  # At startup, then every 30 min, in the tray too
         finally:
             # Main loop over, cleanup and close
             self.save_filters()
@@ -3308,6 +3310,9 @@ class MainGUI():
             imgui.text("F95Checker Enhanced")
             imgui.pop_font()
             imgui.text(f"Version {globals.version_name}")
+            imgui.same_line()
+            if imgui.small_button("Checking..." if globals.last_update_check is None else "Check for updates"):
+                utils.start_update_check(manual=True)
             imgui.text("Made with <3 by WillyJL")
             imgui.text("Enhanced fork by Alex200295")
             imgui.text("")
@@ -6699,6 +6704,9 @@ class TrayIcon(QtWidgets.QSystemTrayIcon):
         self.refresh_btn = QtGui.QAction("Refresh Now!")
         self.refresh_btn.triggered.connect(lambda *_: globals.refresh_task.cancel() if utils.is_refreshing() else utils.start_refresh_task(api.refresh()))
 
+        self.update_btn = QtGui.QAction("Check for Updates")
+        self.update_btn.triggered.connect(lambda *_: (self.main_gui.show(), utils.start_update_check(manual=True)))
+
         def update_pause(*_):
             self.main_gui.bg_mode_paused = not self.main_gui.bg_mode_paused
             if self.main_gui.bg_mode_paused:
@@ -6720,6 +6728,7 @@ class TrayIcon(QtWidgets.QSystemTrayIcon):
         self.menu.addAction(self.refresh_btn)
         self.menu.addAction(self.toggle_pause)
         self.menu.addAction(self.toggle_gui)
+        self.menu.addAction(self.update_btn)
         self.menu.addAction(self.quit)
         if globals.os is not Os.MacOS:
             self.setContextMenu(self.menu)

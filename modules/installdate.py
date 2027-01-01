@@ -114,7 +114,8 @@ _DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}[ _\-]+")
 _CAMEL_SPLIT = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _SEPARATORS = re.compile(r"[\s_\.\-\+\[\]\(\)\{\},;!'’&:~]+")
 _VERSION_TOKEN = re.compile(r"^(v|ver|ep|ch|s|part)?\d+[a-z]?$", re.IGNORECASE)
-_VERSION_IN_TEXT = re.compile(r"(?<![a-z0-9])v?\.?(\d+(?:\.\d+){1,3}[a-z]?)(?![a-z0-9])", re.IGNORECASE)
+# The version may be stuck to the name (Game0.3.5-pc): never read from its middle (3.5)
+_VERSION_IN_TEXT = re.compile(r"(?<!\d)(?<!\d[a-z.])v?\.?(\d+(?:\.\d+){1,3}[a-z]?)(?![a-z0-9])", re.IGNORECASE)
 _PLATFORM_TOKENS = {
     "pc", "win", "win64", "windows", "linux", "lin", "mac", "osx", "android", "x64", "x86",
     "steam", "market", "patreon", "public", "elite",
@@ -202,6 +203,13 @@ def version_tuple(text: str) -> tuple[int, ...]:
     if not match:
         return ()
     return tuple(int(part) for part in re.sub(r"[a-z]$", "", match.group(1), flags=re.IGNORECASE).split("."))
+
+
+def version_stuck(text: str) -> bool:
+    """'Game1.7-pc': no separator before the version."""
+    text = _DATE_PREFIX.sub("", text or "")
+    match = _VERSION_IN_TEXT.search(text)
+    return bool(match and match.start() and text[match.start() - 1].isalpha())
 
 
 def version_label(text: str) -> str:
@@ -626,10 +634,10 @@ def find_old_versions(res: Resolution, lib: Library) -> list[tuple[pathlib.Path,
     return found
 
 
-def local_version(res: Resolution) -> tuple[tuple[int, ...], str]:
-    """Version of the local copy, from the deepest folder name between the game folder and its exe."""
+def local_version(res: Resolution) -> tuple[tuple[int, ...], str, bool]:
+    """Version of the local copy, from the deepest folder name between the game folder and its exe; True if stuck to the name."""
     if res.executable is None or res.target is None:
-        return (), ""
+        return (), "", False
     names = [res.target.name]
     if res.target.is_dir():
         try:
@@ -641,8 +649,8 @@ def local_version(res: Resolution) -> tuple[tuple[int, ...], str]:
     for name in reversed(names):
         version = version_tuple(name)
         if version:
-            return version, version_label(name)
-    return (), ""
+            return version, version_label(name), version_stuck(name)
+    return (), "", False
 
 
 # ---------------------------------------------------------------------------
@@ -801,7 +809,7 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
             files = await loop.run_in_executor(None, find_missing_mods, old_folder, res.executable)
             if files:
                 report.mods.append(ModCarry(game.name, files, res.executable.parent / "game"))
-    local_v, local_label = local_version(res)
+    local_v, local_label, stuck = local_version(res)
     if info.get("imported_folder") == str(res.executable.parent) and info.get("imported_version"):
         # Update installed with "Import Update" without renaming the folder: its name still has the old version
         local_v, local_label = version_tuple(info["imported_version"]), info["imported_version"]
@@ -813,6 +821,8 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
     if not game.custom:
         if local_v and f95_v:
             state = "latest" if local_v >= f95_v else "older"
+            if state == "older" and stuck and game.last_updated.value and files_ts >= game.last_updated.value:
+                state = "latest"  # Updated in place: the folder (GameV1.7) still has the name of the first version
         elif files_ts and game.last_updated.value and files_ts >= game.last_updated.value:
             state = "latest"  # Files landed on disk after the latest version was released
     _log(f"'{game.name}': local {local_label or '?'} / F95 {game.version} / files {time.strftime('%Y-%m-%d', time.localtime(files_ts)) if files_ts else '?'} -> {state}")

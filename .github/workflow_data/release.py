@@ -1,6 +1,50 @@
 import requests
 import json
 import os
+import subprocess
+import tempfile
+import time
+
+
+VT_API = "https://www.virustotal.com/api/v3"
+VT_KEY = os.environ.get("VT_API_KEY", "")  # Optional repository secret, from a free VirusTotal account
+
+
+def sha256(asset):
+    return (asset.get("digest") or "").removeprefix("sha256:")
+
+
+def virustotal_link(asset_type, asset):
+    # The address of a VirusTotal report is the sha256 of the file, which GitHub gives for each asset
+    # Without the key only the Windows zip gets one: nobody sends the others to VirusTotal, their report would not exist
+    if not sha256(asset) or (asset_type != "Windows" and not VT_KEY):
+        return ""
+    return f" ([VirusTotal](https://www.virustotal.com/gui/file/{sha256(asset)}))"
+
+
+def virustotal_scan(asset):
+    """Sends the zip to VirusTotal, unless it knows it already. The public API allows 4 requests per minute."""
+    headers = {"x-apikey": VT_KEY}
+    known = requests.get(f"{VT_API}/files/{sha256(asset)}", headers=headers, timeout=60)
+    if known.ok:
+        print(f"VirusTotal: {asset['name']} already known")
+        return
+    if known.status_code != 404:
+        raise RuntimeError(f"HTTP {known.status_code}")
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, asset["name"])
+        with requests.get(asset["browser_download_url"], stream=True, timeout=60) as download, open(path, "wb") as f:
+            download.raise_for_status()
+            for chunk in download.iter_content(1024 * 1024):
+                f.write(chunk)
+        url = requests.get(f"{VT_API}/files/upload_url", headers=headers, timeout=60)  # Over 32 MB, up to 650 MB
+        url.raise_for_status()
+        # curl: the zip is not loaded in memory. The key goes through stdin, not in the command line
+        subprocess.run(
+            ["curl", "-sS", "--fail", "--max-time", "1200", "-o", os.devnull, "-H", "@-", "-F", f"file=@{path}", url.json()["data"]],
+            input=f"x-apikey: {VT_KEY}\n", text=True, check=True
+        )
+    print(f"VirusTotal: {asset['name']} sent")
 
 
 if __name__ == "__main__":
@@ -20,16 +64,18 @@ if __name__ == "__main__":
     ).json()
     print(f"release = {json.dumps(release, indent=4)}")
     body = "## ⬇️ Download\n"
+    listed = []
     for asset_type, asset_icon in [("Windows", "🪟"), ("Linux", "🐧"), ("macOS-x64", "🍎"), ("macOS-arm64", "🍎"), ("Source", "🐍")]:
         print(f"Adding {asset_type}")
-        asset_url = None
+        found = None
         for asset in release["assets"]:
             if asset_type.lower() in asset["name"].lower():
-                asset_url = asset["browser_download_url"]
-        if not asset_url:
+                found = asset
+        if not found:
             print(f"No {asset_type} zip (its build failed or was skipped): not listed")
             continue
-        body += f">### [{asset_type} {asset_icon}]({asset_url}) ([VirusTotal](https://www.virustotal.com/gui/file/))\n\n"
+        body += f">### [{asset_type} {asset_icon}]({found['browser_download_url']}){virustotal_link(asset_type, found)}\n\n"
+        listed.append(found)
     body += (
         "## ❤️ Credits\n" +
         "F95Checker Enhanced is a fork of [**F95Checker**](https://github.com/WillyJL/F95Checker), **Free and Open Source Software** " +
@@ -53,3 +99,10 @@ if __name__ == "__main__":
     )
     if not req.ok:
         print(f"{req.status_code = }\n{req.content = }")
+    # Last: the release text does not wait for the uploads, and never fails because of VirusTotal
+    for asset in listed if VT_KEY else ():
+        try:
+            virustotal_scan(asset)
+        except Exception as exc:
+            print(f"VirusTotal: {asset['name']} not sent: {type(exc).__name__}: {exc}")
+        time.sleep(45)
