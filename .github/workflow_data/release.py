@@ -55,13 +55,21 @@ if __name__ == "__main__":
     with open(os.environ["GITHUB_EVENT_PATH"]) as f:
         event = json.load(f)
     print(f"event = {json.dumps(event, indent=4)}")
-    release = requests.get(
-        event["release"]["url"],
-        headers={
-            "Accept": "application/vnd.github.v3+json",
-            "Authorization": f"token {os.environ['GITHUB_TOKEN']}"
-        }
-    ).json()
+    if "release" in event:
+        release_url = event["release"]["url"]
+    else:  # Release created by this workflow, see publish.sh
+        release_url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/{os.environ['RELEASE_TAG']}"
+    for attempt in range(12):
+        release = requests.get(
+            release_url,
+            headers={
+                "Accept": "application/vnd.github.v3+json",
+                "Authorization": f"token {os.environ['GITHUB_TOKEN']}"
+            }
+        ).json()
+        if release.get("assets") and all(sha256(asset) for asset in release["assets"]):
+            break
+        time.sleep(5)  # Files just uploaded: wait for their sha256
     print(f"release = {json.dumps(release, indent=4)}")
     body = "## ⬇️ Download\n"
     listed = []
