@@ -1,3 +1,19 @@
+## 11.2.1.8
+
+### Added:
+- **The Handy** lost during a game (WiFi) is looked for again by itself every 5 seconds, and starts softly when it is back
+- Games with built-in support for Lovense toys only: with The Handy or another stroker, Auto now uses F95Checker's own sync (until now the stroker never moved). The mode you choose by hand is kept
+
+### Fixed:
+- **The Handy over WiFi**: a stop (emergency stop included) lost on the network, or sent while the service asked to wait, was never sent again and the Handy went on by itself. It is now sent again until the Handy confirms it, for one minute at most, also when you quit F95Checker
+- **Session limit**: a Ren'Py game started the toy again half a second later
+- **Generated scripts**: real strokes were lost around a small hesitation of the movement (about 1 rhythmic animation in 8, sometimes the whole script). Generate missing scripts also makes those again; while you play, they are made again one by one. Your own scripts are never touched
+- An animation that cannot be read was looked for again without end while it was on screen
+- Unity / Unreal games: Auto no longer picks Game Haptics Router for The Handy and other strokers, which it does not support: audio mode instead
+- **Installed**: a Ren'Py game updated in place, in a folder that keeps the name of an older version, was shown as to be updated. The version the game gives itself is now read, and it wins when it is the one of the thread
+- No more connection error after a local scan made offline
+- **Size On Disk** and the dates were those of the exe alone when the game's folder has another name than the game
+
 ## 11.2.1.7
 
 ### Added:

@@ -27,10 +27,16 @@ JUMP_MS = 250                       # game ahead / behind by more than this: cor
 STOP_AFTER_S = 0.6                  # nothing to do for this long: stopped (a gap between two animations does not stop it)
 ZONE_EVERY_S = 0.5                  # stroke zone changes (soft start) at most this often
 CLOCK_REFRESH_S = 600
+STOP_RETRY_S = 60                   # a stop the Handy did not confirm is sent again this long
+RECONNECT_EVERY_S = 5.0             # Handy lost while a game plays: looked for again this often
 
 
 class HandyError(Exception):
     pass
+
+
+class HandyAnswer(HandyError):
+    """The Handy got the request and refused it (stop sent in another mode...): no use sending it again."""
 
 
 class _Aborted(Exception):
@@ -116,6 +122,13 @@ class HandyCloud:
         self.requests = 0
         self._task = None
         self._lock = asyncio.Lock()
+        self.stops: list[str] = []           # stops not confirmed by the Handy yet, sent again until they are
+        self.stops_until = 0.0
+        self.moving = False                  # the last thing it confirmed is a start: it may still move (lost connection)
+        self.auto = False                    # connection wanted: looked for again when lost
+        self.tried_at = 0.0
+        self.on_back = lambda: None          # found again after a loss (the toy engine starts softly again)
+        self._retry = None
 
     # --- HTTP -------------------------------------------------------------------
     async def _http(self, method: str, path: str, body, headers: dict):
@@ -123,8 +136,9 @@ class HandyCloud:
             return await self._transport(method, BASE_URL + path, body, headers)
         import aiohttp
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8))
-        async with self._session.request(method, BASE_URL + path, json=body, headers=headers) as resp:
+            self._session = aiohttp.ClientSession()
+        timeout = aiohttp.ClientTimeout(total=3 if path.endswith("/stop") else 8)       # a stop: better sent again quickly
+        async with self._session.request(method, BASE_URL + path, json=body, headers=headers, timeout=timeout) as resp:
             try:
                 data = await resp.json(content_type=None)
             except Exception:
@@ -132,7 +146,7 @@ class HandyCloud:
             return resp.status, dict(resp.headers), data
 
     async def _request(self, method: str, path: str, body=None, raw=False):
-        if time.monotonic() < self.backoff_until:
+        if time.monotonic() < self.backoff_until and not path.endswith("/stop"):     # a stop never waits
             raise HandyError("too many requests: waiting a little")
         headers = {"Accept": "application/json", "X-Connection-Key": self.key, "X-Api-Key": self.app_id}
         self.requests += 1
@@ -150,8 +164,9 @@ class HandyCloud:
             err = data["error"] if isinstance(data["error"], dict) else {"name": str(data["error"])}
             if err.get("code") == 1001 or err.get("connected") is False:
                 self.connected = False
-                raise HandyError("The Handy went offline (WiFi): turn it on in WiFi mode, then Connect again")
-            raise HandyError(f"{err.get('name', 'Error')}: {err.get('message', '')}".strip(": "))
+                self.tried_at = time.monotonic()
+                raise HandyError("The Handy went offline (WiFi): looking for it again")
+            raise HandyAnswer(f"{err.get('name', 'Error')}: {err.get('message', '')}".strip(": "))
         if status >= 400:
             raise HandyError(f"handyfeeling.com answered HTTP {status}")
         if raw:
@@ -180,6 +195,8 @@ class HandyCloud:
     # --- connection -------------------------------------------------------------
     async def connect(self, key: str, app_id: str = ""):
         await self.stop_now()
+        self.tried_at = time.monotonic()
+        self.auto = False
         self.key = (key or "").strip()
         self.app_id = (app_id or "").strip() or DEFAULT_APP_ID
         self.connected = False
@@ -190,7 +207,9 @@ class HandyCloud:
         if not self.app_id:
             self.error = f"An Application ID is needed (free): {PORTAL_URL}"
             return False
+        before = self.error
         try:
+            self.auto = True
             result = await self._request("GET", "/connected")
             if not (isinstance(result, dict) and result.get("connected")):
                 raise HandyError("The Handy is not online: turn it on in WiFi mode (pink LED), check the connection key")
@@ -199,21 +218,28 @@ class HandyCloud:
                 raise HandyError("The Handy needs a firmware update first (Handy app or handyfeeling.com)")
             self.fw = str(info.get("fw_version", ""))
             await self._sync_clock()
-        except HandyError as exc:
-            self.error = str(exc)
-            self.log(f"Handy WiFi: {exc}")
-            return False
         except Exception as exc:
-            self.error = f"Cannot reach handyfeeling.com ({exc.__class__.__name__})"
-            self.log(f"Handy WiFi: {self.error}")
+            self.error = str(exc) if isinstance(exc, HandyError) else f"Cannot reach handyfeeling.com ({exc.__class__.__name__})"
+            if "Application ID" in self.error or "firmware" in self.error:
+                self.auto = False                    # will not fix itself
+            if self.error != before:
+                self.log(f"Handy WiFi: {self.error}")
             return False
         self.connected = True
+        if self.moving or self.stops:                # lost while it was moving: it may still be playing its loop
+            await self._stop_paths(["/hsp/stop", "/hamp/stop"])
         self.error = ""
         self.log(f"Handy WiFi connected (firmware {self.fw}, clock offset {int(self.offset_ms)} ms)")
         return True
 
     async def disconnect(self):
+        self.auto = False
         await self.stop_now()
+        for _ in range(4):                           # quitting F95Checker: the worker will not be there to try again
+            if not self.stops:
+                break
+            await asyncio.sleep(0.3)
+            await self._send_stops()
         self.connected = False
         if self._session is not None:
             with contextlib.suppress(Exception):
@@ -224,6 +250,10 @@ class HandyCloud:
     def drive(self, stroke, ramp: float, caps: dict):
         """Called by the toy engine at every tick: stroke = ("script", script, t_ms, invert) / ("level", 0..1) / None."""
         if not self.connected:
+            if self.auto and stroke is not None and time.monotonic() - self.tried_at >= RECONNECT_EVERY_S \
+                    and (self._retry is None or self._retry.done()):
+                self.tried_at = time.monotonic()
+                self._retry = asyncio.create_task(self._reconnect())
             return
         if stroke is None:
             if self.want is not None:
@@ -239,10 +269,18 @@ class HandyCloud:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._worker())
 
+    async def _reconnect(self):
+        if await self.connect(self.key, self.app_id):
+            self.on_back()
+
     async def _worker(self):
         while self.connected:
             try:
                 async with self._lock:
+                    if self.stops:
+                        await self._send_stops()
+                        if self.stops:
+                            raise HandyError("stop not confirmed by the Handy, sending it again")
                     await self._apply()
                 if self.error and self.connected:
                     self.error = ""                  # worked again
@@ -257,7 +295,7 @@ class HandyCloud:
                 self.error = f"{exc.__class__.__name__}: {exc}"
                 self.log(f"Handy WiFi error: {self.error}")
                 await asyncio.sleep(1.0)
-            if self.want is None and self.mode is None:
+            if self.want is None and self.mode is None and not self.stops:
                 return
             await asyncio.sleep(0.1)
 
@@ -285,7 +323,7 @@ class HandyCloud:
             # soft start: the zone opens from the middle, like the short strokes of the Bluetooth path
             mid = (lo + hi) / 2
             await self._set_zone(mid - (mid - lo) * ramp, mid + (hi - mid) * ramp)
-            key = (id(script), bool(invert), round(caps["max_stroke_speed"], 2), round(hi - lo, 2))
+            key = (script, bool(invert), round(caps["max_stroke_speed"], 2), round(hi - lo, 2))
             if self.mode != "hsp" or self.loaded != key:
                 await self._load(script, bool(invert), caps["max_stroke_speed"], hi - lo, key, epoch)
                 self._check(epoch)
@@ -309,7 +347,9 @@ class HandyCloud:
             velocity = round(min(1.0, (0.1 + 0.9 * level) * min(1.0, caps["max_stroke_speed"] / 3.0)), 2)
             if self.mode != "hamp":
                 self._check(epoch)
+                self.moving = True
                 await self._request("PUT", "/hamp/start")
+                await self._still_wanted(epoch, "/hamp/stop")
                 self.mode, self.loaded, self.hamp_velocity = "hamp", None, None
             if self.hamp_velocity is None or (abs(velocity - self.hamp_velocity) >= 0.05 and time.monotonic() - self.hamp_at >= 0.5):
                 self._check(epoch)
@@ -348,16 +388,50 @@ class HandyCloud:
     async def _play(self, t: float, epoch: int):
         self._check(epoch)
         start = int(t % self.duration)
+        self.moving = True
         await self._request("PUT", "/hsp/play", {"start_time": start, "server_time": self.server_now(),
                                                  "playback_rate": 1.0, "loop": True})
+        await self._still_wanted(epoch, "/hsp/stop")
         self.play_t, self.play_at, self.last_sync = start, time.monotonic(), time.monotonic()
+
+    async def _still_wanted(self, epoch: int, stop_path: str):
+        """Stopped while the start was on its way: the Handy may have got it after the stop, so it is stopped again."""
+        if epoch != self.epoch:
+            await self._stop_paths([stop_path])
+            raise _Aborted()
 
     async def _stop(self):
         mode, self.mode, self.loaded, self.hamp_velocity = self.mode, None, None, None
-        if mode == "hsp":
-            await self._request("PUT", "/hsp/stop")
-        elif mode == "hamp":
-            await self._request("PUT", "/hamp/stop")
+        if mode is not None:
+            await self._stop_paths([f"/{mode}/stop"])
+
+    async def _stop_paths(self, paths: list[str]):
+        self.stops = list(dict.fromkeys(self.stops + paths))
+        self.stops_until = time.monotonic() + STOP_RETRY_S
+        await self._send_stops()
+        self._keep_stopping()
+
+    def _keep_stopping(self):
+        """Stops not confirmed by the Handy are sent again by the worker: it plays its loop by itself, a stop lost on
+        the network would leave it moving."""
+        if self.stops and self.connected and (self._task is None or self._task.done()):
+            self._task = asyncio.create_task(self._worker())
+
+    async def _send_stops(self):
+        async def send(path):
+            try:
+                await self._request("PUT", path)
+            except HandyAnswer:
+                pass                                 # not in this mode: nothing to stop
+            except Exception as exc:
+                if time.monotonic() < self.stops_until:
+                    self.log(f"Handy WiFi: {path} not confirmed ({exc or exc.__class__.__name__}), sending it again")
+                    return
+            with contextlib.suppress(ValueError):
+                self.stops.remove(path)
+        await asyncio.gather(*(send(path) for path in list(self.stops)))
+        if not self.stops:
+            self.moving = False
 
     async def stop_now(self):
         """Engine stop / emergency stop: drops what is being prepared and stops both modes, without waiting for the worker."""
@@ -367,8 +441,7 @@ class HandyCloud:
         if not self.connected:
             return
         mode, self.mode, self.loaded, self.hamp_velocity = self.mode, None, None, None
-        paths = ["/hsp/stop", "/hamp/stop"] if mode is None else (["/hsp/stop"] if mode == "hsp" else ["/hamp/stop"])
-        await asyncio.gather(*(self._request("PUT", path) for path in paths), return_exceptions=True)
+        await self._stop_paths(["/hsp/stop", "/hamp/stop"] if mode is None else [f"/{mode}/stop"])
 
     def status(self) -> str:
         if not self.connected:

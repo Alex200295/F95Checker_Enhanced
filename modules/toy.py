@@ -968,19 +968,30 @@ def ghr_cached() -> pathlib.Path | None:
     return _ghr_cache[1]
 
 
+def stroker_in_use() -> bool:
+    """The Handy over WiFi is set up, or a stroker is connected in Intiface."""
+    return bool(settings()["handy_key"].strip()) or engine.client.has_linear()
+
+
+def native_wins(kind: str) -> bool:
+    """Auto mode: the game drives the toy itself. Not when it only knows Lovense toys and you use a stroker
+    (The Handy...): it would never move, so F95Checker's own sync is used."""
+    return bool(kind) and not (kind == "lovense" and stroker_in_use())
+
+
 def resolve_mode(game: Game, gui=False) -> str:
     """native / B / C / A / off for this game (Auto resolved). gui=True never blocks (native check in background)."""
     mode = game_cfg(game.id)["mode"]
     if mode != "auto":
         return mode
     native = native_cached(game) if gui else detect_native(game)
-    if native and native[0]:
+    if native and native_wins(native[0]):
         return "native"
     engine = engine_of(game)
     if engine == "Ren'Py":
         return "B"
-    if engine.startswith(("Unity", "Unreal")) and ghr_cached() is not None:
-        return "C"
+    if engine.startswith(("Unity", "Unreal")) and ghr_cached() is not None and not stroker_in_use():
+        return "C"                      # Game Haptics Router does not drive strokers (The Handy, Keon): audio for them
     return "A"
 
 
@@ -1203,6 +1214,7 @@ class GenJob:
 
 gen_job: GenJob | None = None
 _ondemand: set[tuple[int, str]] = set()
+_gen_failed: set[tuple[int, str]] = set()      # not tried again at every tick (until you generate the scripts)
 
 
 async def generate_scripts(game: Game, regenerate=False):
@@ -1223,7 +1235,7 @@ async def generate_scripts(game: Game, regenerate=False):
             return
         videos = await loop.run_in_executor(None, toygen.list_videos, game_dir)
         out = scripts_dir(game.id)
-        todo = [v for v in videos if regenerate or not (out / toygen.script_name(v.key)).is_file()]
+        todo = videos if regenerate else await loop.run_in_executor(None, toygen.to_make, videos, out)
         job.total = len(todo)
         job.message = f"{len(videos)} animations, {len(todo)} to analyse ({decoder})"
         for video in todo:
@@ -1240,6 +1252,7 @@ async def generate_scripts(game: Game, regenerate=False):
         else:
             job.message = f"Done: {job.done - job.failed} scripts made, {job.failed} failed."
         engine.scripts.clear()
+        _count_cache.pop(game.id, None)
     finally:
         job.running = False
         job.current = ""
@@ -1280,7 +1293,7 @@ async def generate_all_scripts():
                     continue
                 videos = await loop.run_in_executor(None, toygen.list_videos, game_dir)
                 out = scripts_dir(game.id)
-                todo = [v for v in videos if not (out / toygen.script_name(v.key)).is_file()]
+                todo = await loop.run_in_executor(None, toygen.to_make, videos, out)
                 job.total = len(todo)
                 futures = [loop.run_in_executor(pool, toygen.generate, video, out, ffmpeg) for video in todo]
                 for future in asyncio.as_completed(futures):
@@ -1330,7 +1343,7 @@ def ensure_hooks(games=None) -> int:
                     kind = cached[1]
                 else:
                     kind = detect_native(game)[0]
-                mode = "native" if kind else "B"
+                mode = "native" if native_wins(kind) else "B"
             if mode == "B" and not install_hook(game):
                 added += 1
         except Exception as exc:
@@ -1345,17 +1358,20 @@ async def _generate_one(game: Game, key: str):
     try:
         game_dir = game_dir_of(game)
         if game_dir is None:
+            _gen_failed.add((game.id, key))
             return
         videos = await loop.run_in_executor(None, toygen.list_videos, game_dir)
         video = next((v for v in videos if v.key == key), None)
         if video is None:
             _log(f"Animation {key} not found in the game files")
+            _gen_failed.add((game.id, key))
             return
         await loop.run_in_executor(None, toygen.generate, video, scripts_dir(game.id), settings()["ffmpeg_path"])
         engine.scripts.pop((game.id, key), None)
         _log(f"Script generated for {key}")
     except Exception as exc:
         _log(f"On-demand script for {key} failed: {exc}")
+        _gen_failed.add((game.id, key))
     finally:
         _ondemand.discard((game.id, key))
 
@@ -1401,6 +1417,7 @@ class Engine:
         self.stroke_state = StrokeState()
         self.handy = handy.HandyCloud()      # The Handy over WiFi (next to / instead of Intiface)
         self.handy.log = _log
+        self.handy.on_back = self._soft_start
         self.live_test: tuple[float, float] | None = None   # panel sliders
         self.ghr_process = None
         self.resume_client_after = False
@@ -1471,6 +1488,9 @@ class Engine:
         if self.estopped:
             raise RuntimeError("Emergency stop is active: press Resume first")
 
+    def _soft_start(self):
+        self.ramp_start = time.monotonic()
+
     def _activate(self):
         self.active_since = time.monotonic()
         self.ramp_start = time.monotonic()
@@ -1527,7 +1547,8 @@ class Engine:
                 air_out = None if air is None else max(0.0, min(1.0, air)) * cfg["max_air"] * ramp
                 # session limit
                 if self.source and self.active_since and now - self.active_since > cfg["session_max_min"] * 60:
-                    await self.stop(f"Stopped: session limit ({cfg['session_max_min']} min) reached")
+                    # manual: a Ren'Py game still reports its animations, it must not start the sync again by itself
+                    await self.stop(f"Stopped: session limit ({cfg['session_max_min']} min) reached", manual=True)
                     continue
                 if out < 0.02:
                     out = 0.0
@@ -1631,10 +1652,11 @@ class Engine:
             self.stroke = ("level", vibe * gcfg["intensity"])
             return vibe * gcfg["intensity"], air * gcfg["air"]
         script = self._script(game, key)
+        if (script is None or script.outdated) and not {(game.id, key)} & (_ondemand | _gen_failed) \
+                and toygen.decoder_available(cfg["ffmpeg_path"]):
+            _ondemand.add((game.id, key))
+            asyncio.create_task(_generate_one(game, key))
         if script is None:
-            if (game.id, key) not in _ondemand and toygen.decoder_available(cfg["ffmpeg_path"]):
-                _ondemand.add((game.id, key))
-                asyncio.create_task(_generate_one(game, key))
             vibe, air, _ = pattern_value(BUILTIN_PATTERNS["Generic loop"], t)
             self.stroke = ("level", vibe * gcfg["intensity"] * 0.8)
             return vibe * gcfg["intensity"] * 0.8, air * gcfg["air"]
@@ -1700,7 +1722,9 @@ class Engine:
         cache_key = (game.id, key)
         if cache_key not in self.scripts or self.scripts[cache_key] is None:
             path = find_script_file(game, key)
-            self.scripts[cache_key] = toygen.load_script(path) if path else None
+            script = self.scripts[cache_key] = toygen.load_script(path) if path else None
+            if script is not None and path.parent != scripts_dir(game.id):
+                script.outdated = False              # yours: never made again
         return self.scripts[cache_key]
 
     def _kill_ghr(self):
@@ -2168,7 +2192,7 @@ def _draw_panel():
             "   - Ren'Py games: a small script is added to the game, F95Checker plays a script per animation.\n"
             "     Generate them all in advance: right click > Toy > Generate scripts (a few minutes).\n"
             "     A downloaded funscript (same name as the animation) in game\\toy_scripts always wins.\n"
-            "   - Unity / Unreal: Game Haptics Router turns gamepad rumble into vibrations.\n"
+            "   - Unity / Unreal: Game Haptics Router turns gamepad rumble into vibrations (not for strokers: audio mode).\n"
             "   - Others: audio mode, the sound of the PC drives the toy.\n"
             "   - Games with their own toy support: F95Checker only starts Intiface for them.\n"
             "3. EMERGENCY STOP anytime: Pause key, Ctrl+Alt+End, or the red button (sidebar / here).\n"
@@ -2193,7 +2217,9 @@ def _draw_game_section(game: Game, width: float):
     native = native_cached(game)
     if native and native[0]:
         app = "Intiface" if native[0] == "buttplug" else "the Lovense Remote app (official Lovense SDK)"
-        imgui.text_colored(f"Built-in toy support ({native[1]}): Auto = the game drives the toy through {app}.", 0.3, 0.85, 0.35)
+        auto = (f"Auto = the game drives the toy through {app}" if native_wins(native[0]) else
+                "for Lovense toys only, Auto = F95Checker's own sync for your stroker")
+        imgui.text_colored(f"Built-in toy support ({native[1]}): {auto}.", 0.3, 0.85, 0.35)
     changed, value = imgui.checkbox("Sync with my toy###toy_g_en", is_enabled(game.id))
     if changed:
         set_enabled(game, value)
@@ -2237,6 +2263,7 @@ def _draw_game_section(game: Game, width: float):
                 with contextlib.suppress(OSError):
                     (scripts_dir(game.id) / toygen.script_name(key)).unlink()
                 engine.scripts.pop((game.id, key), None)
+                _gen_failed.discard((game.id, key))
     elif is_enabled(game.id):
         if imgui.button("Start now (game already running)###toy_g_start"):
             engine.suppress.discard(game.id)

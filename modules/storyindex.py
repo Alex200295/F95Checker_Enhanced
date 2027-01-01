@@ -287,6 +287,67 @@ def _literal_any(text: str):
     return None
 
 
+def _note_meta(meta: dict, kind: str, d: dict):
+    """Save folder, version and size of the screen, from a define / python block of the game."""
+    if kind == "Define" and cheatsheet._text(d.get("store")) == "store.config":
+        var = cheatsheet._text(d.get("varname"))
+        value = _literal_any(cheatsheet._pycode_source(d.get("code")))
+        if var == "save_directory" and isinstance(value, str):
+            meta["save_dir"] = value
+        elif var == "version" and isinstance(value, str):
+            meta["game_version"] = value
+        elif var in ("screen_width", "screen_height") and isinstance(value, int):
+            meta["screen"][0 if var == "screen_width" else 1] = value
+    elif kind in ("Python", "EarlyPython"):
+        source = cheatsheet._pycode_source(d.get("code"))
+        if "config." in source or "gui.init" in source:
+            if m := _SAVE_DIR_RE.search(source):
+                meta["save_dir"] = meta["save_dir"] or m.group(2)
+            if m := _VERSION_RE.search(source):
+                meta["game_version"] = meta["game_version"] or m.group(2)
+            if (m := _GUI_INIT_RE.search(source)) and not meta["screen"][0]:
+                meta["screen"] = [int(m.group(1)), int(m.group(2))]
+
+
+def _read_version(game_dir: pathlib.Path) -> str:
+    """Blocking. config.version, from options.rpy(c) alone (loose or in an archive): much faster than the whole index."""
+    meta = {"save_dir": "", "game_version": "", "screen": [0, 0]}
+    for rel, (kind, where) in cheatsheet.script_sources(game_dir).items():
+        if pathlib.PurePosixPath(rel).name.lower() != "options":
+            continue
+        with contextlib.suppress(OSError):
+            source = cheatsheet.read_source(kind, where)
+            if isinstance(source, str):
+                if m := _VERSION_RE.search(source):
+                    meta["game_version"] = m.group(2)
+                continue
+            tree, seen = cheatsheet.rpyc_tree(source), set()
+            stack = [tree[1] if isinstance(tree, tuple) and len(tree) == 2 else tree]
+            while stack:
+                obj = stack.pop()
+                if isinstance(obj, (list, tuple)):
+                    stack += obj
+                elif isinstance(obj, cheatsheet._Stub) and id(obj) not in seen:
+                    seen.add(id(obj))
+                    _note_meta(meta, obj._qualname.rsplit(".", 1)[-1], obj.__dict__)
+                    stack += [v for k, v in obj.__dict__.items() if k == "block" and isinstance(v, (list, tuple))]
+    return meta["game_version"]
+
+
+def own_version(game: Game, files_ts: int) -> str:
+    """Blocking. The version the game on disk gives itself ("" if none): the folder keeps the name of an older one
+    when the game is updated in place. Read again only when the files change."""
+    game_dir = game_dir_of(game)
+    if game_dir is None:
+        return ""
+    info = installdate.local_info().setdefault(game.id, {})
+    mark = [str(game_dir), files_ts]
+    if (info.get("own") or [])[:2] != mark:
+        index = load_index(game.id) if list(info.get("story") or [])[:2] == mark else None
+        info["own"] = [*mark, index["game_version"] if index is not None else _read_version(game_dir)]
+    return info["own"][2]
+
+
 def build_index(game_dir: pathlib.Path) -> dict:
     """Blocking (reads every script). Index of a Ren'Py game's game/ folder."""
     files: list[str] = []
@@ -309,26 +370,6 @@ def build_index(game_dir: pathlib.Path) -> dict:
             label_ids[name] = len(labels)
             labels.append(name)
         return label_ids[name]
-
-    def note_meta(kind, d):
-        if kind == "Define" and cheatsheet._text(d.get("store")) == "store.config":
-            var = cheatsheet._text(d.get("varname"))
-            value = _literal_any(cheatsheet._pycode_source(d.get("code")))
-            if var == "save_directory" and isinstance(value, str):
-                meta["save_dir"] = value
-            elif var == "version" and isinstance(value, str):
-                meta["game_version"] = value
-            elif var in ("screen_width", "screen_height") and isinstance(value, int):
-                meta["screen"][0 if var == "screen_width" else 1] = value
-        elif kind in ("Python", "EarlyPython"):
-            source = cheatsheet._pycode_source(d.get("code"))
-            if "config." in source or "gui.init" in source:
-                if m := _SAVE_DIR_RE.search(source):
-                    meta["save_dir"] = meta["save_dir"] or m.group(2)
-                if m := _VERSION_RE.search(source):
-                    meta["game_version"] = meta["game_version"] or m.group(2)
-                if (m := _GUI_INIT_RE.search(source)) and not meta["screen"][0]:
-                    meta["screen"] = [int(m.group(1)), int(m.group(2))]
 
     for rel, (kind, where) in sorted(cheatsheet.script_sources(game_dir).items()):
         if pathlib.PurePosixPath(rel).name.lower().startswith(OWN_FILES):
@@ -388,7 +429,7 @@ def build_index(game_dir: pathlib.Path) -> dict:
                     menus[str(name_key(name))] = [file_id(d.get("filename") or rel), int(d.get("linenumber") or 0),
                                                   label_id(label), hints]
             elif kind_name in ("Define", "Python", "EarlyPython"):
-                note_meta(kind_name, d)
+                _note_meta(meta, kind_name, d)
             # children: blocks, if entries, menu items...
             for key, value in d.items():
                 if key in ("statement_start", "next", "_args", "code", "parameters", "arguments", "atl"):
@@ -523,6 +564,7 @@ def refresh(game: Game, force: bool = False) -> dict | None:
         _log(f"'{game.name}': no script read this time ({new['unreadable']} unreadable): previous index kept")
         return None
     new["sig"] = signature
+    info["own"] = [*signature, new["game_version"]]
     new["version"] = new["game_version"] or _folder_version(game_dir)
     report = None
     if old is not None and old.get("says") and new["says"]:

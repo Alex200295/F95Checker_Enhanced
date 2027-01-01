@@ -212,6 +212,30 @@ def version_stuck(text: str) -> bool:
     return bool(match and match.start() and text[match.start() - 1].isalpha())
 
 
+def _exact_version(text: str) -> tuple[tuple[int, ...], str, str]:
+    """'Ch.2 v0.7.10b Fix2' -> ((0, 7, 10), 'b', 'fix2'): numbers, letter stuck to them, rest."""
+    match = re.search(r"\d+(?:\.\d+)+", _DATE_PREFIX.sub("", text or ""))
+    if not match:
+        return (), "", ""
+    numbers = [int(part) for part in match.group().split(".")]
+    while len(numbers) > 2 and numbers[-1] == 0:
+        numbers.pop()
+    rest = match.string[match.end():].lower()
+    letter = re.match(r"[a-z](?![a-z])", rest)
+    return tuple(numbers), letter.group() if letter else "", rest[1:] if letter else rest
+
+
+def same_version(own: str, f95: str) -> bool | None:
+    """The version a game gives itself is the one of its F95zone thread. None: same numbers, but the thread says more
+    (Fix2, Part 2, letter) than the game does."""
+    own_v, own_letter, own_rest = _exact_version(own)
+    f95_v, f95_letter, f95_rest = _exact_version(f95)
+    if not own_v or own_v != f95_v or (own_letter and f95_letter and own_letter != f95_letter):
+        return False
+    extra = [word for word in re.findall(r"[a-z]*fix[a-z]*\.?\d*|[a-z]+\.? ?\d+", f95_rest) if compact(word) not in compact(own_rest)]
+    return None if extra or (f95_letter and not own_letter) else True
+
+
 def version_label(text: str) -> str:
     match = _VERSION_IN_TEXT.search(_DATE_PREFIX.sub("", text or ""))
     return f"v{match.group(1)}" if match else ""
@@ -540,11 +564,18 @@ def _relocate(executable: str, lib: Library) -> pathlib.Path | None:
     return None
 
 
+def _own_folder(exe: pathlib.Path) -> bool:
+    """The game's own files are next to its exe: this folder is the game, whatever its name."""
+    names = {name.lower() for name in _listdir(exe.parent)}
+    return {"renpy", "game"} <= names or f"{exe.stem.lower()}_data" in names or f"{exe.stem.lower()}.pck" in names \
+        or "nw.dll" in names or {"www", "package.json"} <= names
+
+
 def _target_of(exe: pathlib.Path, game_name: str, lib: Library) -> pathlib.Path:
     owner = lib.owner(exe)
     if owner is None or lib.is_root(owner.path):
         return exe.parent if not lib.is_root(exe.parent) else exe
-    if owner.path == exe.parent and name_score(owner.path.name, game_name) < 0.5:
+    if owner.path == exe.parent and name_score(owner.path.name, game_name) < 0.5 and not _own_folder(exe):
         return exe  # Single .exe directly inside a category folder ("ANIME\Game-1.0.exe")
     return owner.path
 
@@ -818,14 +849,23 @@ async def _scan_game(game: Game, lib: Library, base: pathlib.Path | None, manual
             local_label = game.version
     f95_v = version_tuple(game.version)
     state = None
+    own = ""
+    if info["engine"] == "Ren'Py" and not game.custom:
+        own = await loop.run_in_executor(None, _own_version, game, files_ts)
+        own_v = version_tuple(own)
+        if local_v and own_v and local_v < own_v < f95_v:
+            local_v, local_label = own_v, version_label(own)
     if not game.custom:
-        if local_v and f95_v:
+        same = same_version(own, game.version)
+        if same or (same is None and files_ts and game.last_updated.value and files_ts >= game.last_updated.value):
+            state = "latest"  # The game itself says so. Updated in place: the folder keeps the name of an older version
+        elif local_v and f95_v:
             state = "latest" if local_v >= f95_v else "older"
             if state == "older" and stuck and game.last_updated.value and files_ts >= game.last_updated.value:
                 state = "latest"  # Updated in place: the folder (GameV1.7) still has the name of the first version
         elif files_ts and game.last_updated.value and files_ts >= game.last_updated.value:
             state = "latest"  # Files landed on disk after the latest version was released
-    _log(f"'{game.name}': local {local_label or '?'} / F95 {game.version} / files {time.strftime('%Y-%m-%d', time.localtime(files_ts)) if files_ts else '?'} -> {state}")
+    _log(f"'{game.name}': local {local_label or '?'}{f' (game: {own})' if own else ''} / F95 {game.version} / files {time.strftime('%Y-%m-%d', time.localtime(files_ts)) if files_ts else '?'} -> {state}")
     if state == "latest" and game.installed != game.version:
         game.installed = game.version
         game.updated = False
@@ -1934,6 +1974,15 @@ def toggle_cheats(game: Game):
     except Exception as exc:
         _log(f"'{game.name}': walkthrough not updated: {exc}")
     utils.push_popup(msgbox.msgbox, "Cheats", message, MsgBox.info)
+
+
+def _own_version(game: Game, files_ts: int) -> str:
+    from modules import storyindex
+    try:
+        return storyindex.own_version(game, files_ts)
+    except Exception as exc:
+        _log(f"'{game.name}': its own version could not be read: {exc!r}")
+        return ""
 
 
 async def _refresh_story(game: Game):

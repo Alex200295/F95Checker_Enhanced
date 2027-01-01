@@ -30,7 +30,7 @@ import tempfile
 import zlib
 
 VIDEO_EXTS = (".webm", ".ogv", ".mp4", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg", ".mov")
-GENERATOR = "F95Checker toygen 1"
+GENERATOR = "F95Checker toygen 2"
 FPS = 20
 WIDTH, HEIGHT = 96, 54
 MAX_SECONDS = 180            # longer videos are cutscenes, analysing the first 3 minutes is enough
@@ -257,31 +257,28 @@ def _smooth(x, n):
     return np.convolve(pad, kernel, mode="same")[n:-n]
 
 
+MIN_SWING = 0.3               # smaller back-and-forth = hesitation, not a stroke (a full stroke is about 2)
+MIN_FAST_SWING = 0.7          # the same between two turns closer than min_gap (a real thrust can be quick)
+
+
 def _extrema(s, min_gap):
-    """Alternating maxima / minima of s, at least min_gap samples apart: [(index, is_top)]."""
+    """Alternating maxima / minima of s: [(index, is_top)]. Hesitations are removed smallest first, as a top + bottom
+    pair: the strokes around them stay whole."""
     import numpy as np
-    d = np.diff(s)
-    sign = np.sign(d)
+    sign = np.sign(np.diff(s))
     for i in range(1, sign.size):                    # flat parts take the previous slope
         if sign[i] == 0:
             sign[i] = sign[i - 1]
-    turns = np.where(np.diff(sign) != 0)[0] + 1
-    out: list[tuple[int, bool]] = []
-    for i in turns:
-        top = bool(sign[i - 1] > 0)
-        if out and out[-1][1] == top:                # same kind twice: keep the more extreme one
-            if (top and s[i] > s[out[-1][0]]) or (not top and s[i] < s[out[-1][0]]):
-                out[-1] = (int(i), top)
-            continue
-        if out and i - out[-1][0] < min_gap:         # too close = noise: drop the previous turn
-            out.pop()
-            if out and out[-1][1] == top and ((top and s[i] > s[out[-1][0]]) or (not top and s[i] < s[out[-1][0]])):
-                out[-1] = (int(i), top)
-            elif not out or out[-1][1] != top:
-                out.append((int(i), top))
-            continue
-        out.append((int(i), top))
-    return out
+    turns = [int(i) for i in np.where(np.diff(sign) != 0)[0] + 1]
+    while len(turns) > 1:
+        idx = np.asarray(turns)
+        swing = np.abs(np.diff(s[idx]))
+        small = np.where(np.diff(idx) < min_gap, swing < MIN_FAST_SWING, swing < MIN_SWING) | (np.diff(idx) < 2)
+        if not small.any():
+            break
+        k = int(np.argmin(np.where(small, swing, np.inf)))
+        del turns[k:k + 2]
+    return [(i, bool(sign[i - 1] > 0)) for i in turns]
 
 
 MIN_ANALYSIS_SECONDS = 12
@@ -381,8 +378,13 @@ def analyze(frames) -> Analysis:
     s = s / (np.percentile(np.abs(s), 95) + 1e-9)
 
     period = FPS / main_hz if main_hz > 0 else FPS
-    turns = _extrema(s, max(2, int(period * 0.35)))
+    min_gap = max(2, int(period * 0.35))
     local_motion = _smooth(motion, max(1, int(period)))
+    if repeats > 1:
+        # a loop: turns of the middle one of 3 copies (no edge), shifted back to 0
+        turns = [(i - loop_count, top) for i, top in _extrema(np.tile(s[:loop_count], 3), min_gap) if loop_count <= i < 2 * loop_count]
+    else:
+        turns = _extrema(s, min_gap)
 
     actions = []
     for i, top in turns:
@@ -392,23 +394,15 @@ def analyze(frames) -> Analysis:
         half = 50 * length
         pos = 50 + half if top else 50 - half
         actions.append({"at": int(round(i * 1000 / FPS)), "pos": int(round(np.clip(pos, 0, 100)))})
-    if repeats > 1 and actions:
-        # keep one loop: actions of the 2nd copy (steady state), shifted back to 0
-        start, end = duration_ms, 2 * duration_ms
-        one = [{"at": a["at"] - start, "pos": a["pos"]} for a in actions if start <= a["at"] < end]
-        gap_ms = 1000 * max(2, int(period * 0.35)) / FPS
-        while len(one) > 2 and one[0]["at"] + duration_ms - one[-1]["at"] < gap_ms:
-            one.pop(0)                               # turn glued to the previous loop's last one: seam glitch
-        if len(one) > 1 and one[0]["at"] > 0:
-            last = {"at": one[-1]["at"] - duration_ms, "pos": one[-1]["pos"]}
-            one.insert(0, {"at": 0, "pos": _interp_pos(last, one[0], 0)})
-        actions = one or actions[:1]
+    if repeats > 1 and len(actions) > 1 and actions[0]["at"] > 0:
+        last = {"at": actions[-1]["at"] - duration_ms, "pos": actions[-1]["pos"]}
+        actions.insert(0, {"at": 0, "pos": _interp_pos(last, actions[0], 0)})
     if not actions:
         actions = [{"at": 0, "pos": 0}]
     if actions[0]["at"] > 0:
         actions.insert(0, {"at": 0, "pos": actions[-1]["pos"]})   # loop: start where the end lands
 
-    bpm = 60.0 * main_hz if periodicity >= 0.15 else 60.0 * len(turns) / 2 / max(count / FPS, 1e-3)
+    bpm = 60.0 * main_hz if periodicity >= 0.15 else 60.0 * len(turns) / 2 / max((loop_count if repeats > 1 else count) / FPS, 1e-3)
 
     # Air pressure: scene intensity (rhythm x motion), smoothed over 3 s, quantised later by the player
     speed_factor = min(1.0, bpm / 150.0)
@@ -483,6 +477,7 @@ class Script:
     air: list[tuple[int, float]]
     generated: bool
     path: str = ""
+    outdated: bool = False       # generated by version 1, which could lose strokes: worth making again
 
 
 def load_script(path: pathlib.Path) -> Script | None:
@@ -505,4 +500,24 @@ def load_script(path: pathlib.Path) -> Script | None:
     extra = data.get("f95toy") if isinstance(data.get("f95toy"), dict) else {}
     duration = int(extra.get("duration_ms") or times[-1] or 1)
     air = [(int(a[0]), float(a[1])) for a in extra.get("air", []) if isinstance(a, (list, tuple)) and len(a) == 2]
-    return Script(times, pos, max(duration, times[-1], 1), air, bool(extra.get("generator")), str(path))
+    return Script(times, pos, max(duration, times[-1], 1), air, bool(extra.get("generator")), str(path), _lost_strokes(extra, len(actions)))
+
+
+def _lost_strokes(extra: dict, count: int) -> bool:
+    """Script made by version 1 with far fewer moves than its own rhythm says."""
+    try:
+        expected = 2 * float(extra["bpm"]) / 60 * float(extra["duration_ms"]) / 1000
+        return extra["generator"] == "F95Checker toygen 1" and float(extra["periodicity"]) >= 0.15 and count - 1 < 0.7 * expected
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def to_make(videos: list[Video], out_dir: pathlib.Path) -> list[Video]:
+    """Animations without a script yet, or whose script lost strokes (version 1)."""
+    todo = []
+    for video in videos:
+        path = out_dir / script_name(video.key)
+        script = load_script(path) if path.is_file() else None
+        if script is None or script.outdated:
+            todo.append(video)
+    return todo

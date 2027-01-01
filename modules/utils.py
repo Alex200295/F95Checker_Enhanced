@@ -158,7 +158,7 @@ def start_refresh_task(coro: typing.Coroutine, reset_bg_timers=True):
         except concurrent.futures.CancelledError:
             return
         if globals.last_update_check is not None and globals.last_update_check < time.time() - 21600:  # Check updates after refreshing at 6 hour intervals
-            start_update_check()
+            start_update_check(quiet=True)  # Also after a local scan, which works offline
     globals.refresh_task.add_done_callback(done_callback)
 
 

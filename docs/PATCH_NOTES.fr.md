@@ -2,6 +2,22 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.8
+
+### Ajouté :
+- **The Handy** perdu en pleine partie (WiFi) est recherché tout seul toutes les 5 secondes, et repart en douceur quand il revient
+- Jeux prévus seulement pour les jouets Lovense : avec The Handy ou un autre stroker, Auto utilise maintenant la synchro de F95Checker (jusqu'ici, il ne bougeait jamais). Le mode choisi à la main est gardé
+
+### Corrigé :
+- **The Handy en WiFi** : un arrêt (même d'urgence) perdu sur le réseau, ou envoyé pendant que le service demandait d'attendre, n'était jamais renvoyé et le Handy continuait tout seul. Il est maintenant renvoyé jusqu'à confirmation, pendant une minute au plus, y compris en quittant F95Checker
+- **Limite de session** : un jeu Ren'Py relançait le jouet une demi-seconde plus tard
+- **Scripts générés** : de vrais va-et-vient étaient perdus autour d'une petite hésitation du mouvement (environ 1 animation rythmée sur 8, parfois tout le script). Generate missing scripts refait aussi ceux-là ; en jeu, ils sont refaits un par un. Tes propres scripts ne sont jamais touchés
+- Une animation illisible était recherchée sans fin tant qu'elle était à l'écran
+- Jeux Unity / Unreal : Auto ne choisit plus Game Haptics Router pour The Handy et les autres strokers, qu'il ne gère pas : mode audio à la place
+- **Installed** : un jeu Ren'Py mis à jour sur place, dans un dossier qui garde le nom d'une ancienne version, était affiché à mettre à jour. La version que le jeu se donne est maintenant lue, et elle l'emporte quand c'est celle du thread
+- Plus d'erreur de connexion après un scan local fait hors ligne
+- **Size On Disk** et les dates étaient celles de l'exe seul quand le dossier porte un autre nom que le jeu
+
 ## 11.2.1.7
 
 ### Ajouté :
