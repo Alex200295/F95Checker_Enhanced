@@ -2,6 +2,14 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.10
+
+### Ajouté :
+- **Lecture mains libres** dans tous les jeux Ren'Py : **Maj+H** en jeu, et le texte avance tout seul. Chaque ligne reste le temps de la lire (longueur, ponctuation, texte lent, voix). Elle s'arrête aux choix, et attend pendant les menus, les popups et quand le jeu n'est pas devant. Maj+Haut / Maj+Bas changent la vitesse, un clic passe tout de suite à la suite. Aussi dans les jeux sans bouton Auto. Les sauvegardes et préférences du jeu ne sont pas touchées
+- Avec un jouet : tant qu'il bouge avec l'animation à l'écran, chaque ligne reste au moins 10 secondes (de 0 à 60)
+- Library tools > Settings > Ren'Py preferences : vitesse de lecture, secondes par ligne avec le jouet, attente quand le jeu n'est pas devant. Ajouté à tes jeux au prochain scan, ou tout de suite avec Apply to all Ren'Py games now
+- **Scripts générés**, plus vite : une seule file pour tous les jeux (plus aucun cœur n'attend la fin d'un jeu), animations lues sans leur filtre de lissage (inutile pour suivre un mouvement), et les cartes NVIDIA réduisent elles-mêmes les images. La vitesse et le temps restant sont affichés
+
 ## 11.2.1.9
 
 ### Ajouté :

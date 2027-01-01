@@ -129,6 +129,10 @@ All of them only add small files to the game's `game` folder and can be removed.
   big view, ← / →, slideshow, favourites. Hidden while the Safe screen is on.
 - **Ren'Py preferences** (Settings): skip unread text, **always allow rollback and skipping**, auto-forward speed,
   volumes, window mode — applied once to every Ren'Py game (only where the game is still at its default).
+- **Hands-free reading** (on by default in the same settings): in the game, **Shift+H** and the text goes on by itself, each line
+  staying the time needed to read it. Stops at choices, waits for menus, popups, voices, and when the game is not in front.
+  **Shift+Up / Shift+Down**: speed. A click goes to the next line. While the toy moves with the animation, a line stays at least
+  10 s (setting). A small "Hands-free" at the top right shows that it is on; click it to stop.
 - **What went wrong?**: opens by itself when a game launched from F95Checker closes on an error, or right click → *What
   went wrong?*. It explains the error and offers the fix when there is one (mixed engine files, broken mod, a script left
   from the previous version, missing files…).

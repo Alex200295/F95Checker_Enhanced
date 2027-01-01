@@ -1,4 +1,6 @@
 #!/usr/bin/env python
+import os
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")      # numpy: F95Checker has its own threads, 16 more for each only get in the way
 from common import meta
 from modules import patches
 

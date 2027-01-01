@@ -1,3 +1,11 @@
+## 11.2.1.10
+
+### Added:
+- **Hands-free reading** in every Ren'Py game: **Shift+H** in the game, and the text goes on by itself. Each line stays the time needed to read it (length, punctuation, slow text, voice). It stops at choices, and waits for menus, popups and when the game is not in front. Shift+Up / Shift+Down change the speed, a click goes to the next line at once. Also in games without an Auto button. The game's saves and preferences are not touched
+- With a toy: while it moves with the animation on screen, each line stays at least 10 seconds (0 to 60)
+- Library tools > Settings > Ren'Py preferences: reading speed, seconds per line with the toy, wait when the game is not in front. Added to your games at the next scan, or at once with Apply to all Ren'Py games now
+- **Generated scripts**, faster: one waiting line for all the games (no core waits for the end of a game any more), animations read without their smoothing filter (useless to follow a movement), and NVIDIA cards also reduce the pictures themselves. The speed and the time left are shown
+
 ## 11.2.1.9
 
 ### Added:

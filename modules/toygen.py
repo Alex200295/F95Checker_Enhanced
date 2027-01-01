@@ -188,9 +188,158 @@ def decoder_available(ffmpeg: str = "") -> str:
     return "ffmpeg" if find_ffmpeg(ffmpeg) else ""
 
 
+# ---- VP9 (nearly every animation): read without its last step, a filter that smooths the edges of the blocks.
+# Useless to follow a movement, and a fifth of the time. ffmpeg has no option for it: its level is set to 0 in the
+# header of each frame (VP9 bitstream specification, 6.2 uncompressed_header).
+
+def _vp9_frame(data: bytearray, offset: int):
+    pos = offset * 8
+
+    def bits(count):
+        nonlocal pos
+        value = 0
+        for _ in range(count):
+            value = value << 1 | (data[pos >> 3] >> (7 - (pos & 7)) & 1)
+            pos += 1
+        return value
+
+    def color():
+        if profile >= 2:
+            bits(1)
+        if bits(3) != 7:
+            bits(1)
+            if profile & 1:
+                bits(3)
+        elif profile & 1:
+            bits(1)
+
+    def render_size():
+        if bits(1):
+            bits(32)
+
+    if bits(2) != 2:
+        return
+    profile = bits(1) | bits(1) << 1
+    if profile == 3:
+        bits(1)
+    if bits(1):                                          # a frame already decoded is shown again: nothing to change
+        return
+    inter, show, resilient = bits(1), bits(1), bits(1)
+    if not inter:
+        bits(24)
+        color()
+        bits(32)
+        render_size()
+    else:
+        intra_only = 0 if show else bits(1)
+        if not resilient:
+            bits(2)
+        if intra_only:
+            bits(24)
+            if profile > 0:
+                color()
+            bits(8 + 32)
+            render_size()
+        else:
+            bits(8 + 12)
+            for _ in range(3):
+                if bits(1):
+                    break
+            else:
+                bits(32)
+            render_size()
+            bits(1)
+            if not bits(1):
+                bits(2)
+    if not resilient:
+        bits(2)
+    bits(2)
+    for at in range(pos, pos + 6):                       # loop_filter_level
+        data[at >> 3] &= ~(128 >> (at & 7)) & 255
+
+
+def vp9_light(packet: bytes) -> bytes:
+    """The same packet, its frames (one, or several in a superframe) without loop filter."""
+    data = bytearray(packet)
+    marker = data[-1]
+    if marker & 0xe0 == 0xc0:
+        count, width = (marker & 7) + 1, (marker >> 3 & 3) + 1
+        size = 2 + width * count
+        if len(data) >= size and data[-size] == marker:
+            offset, index = 0, len(data) - size + 1
+            for i in range(count):
+                length = int.from_bytes(data[index + i * width:index + (i + 1) * width], "little")
+                if length:
+                    _vp9_frame(data, offset)
+                offset += length
+            return bytes(data)
+    _vp9_frame(data, 0)
+    return bytes(data)
+
+
+# NVIDIA's own decoders: they also make the pictures smaller, so only tiny ones come back from the graphics card
+CUVID = {"vp9": "vp9_cuvid", "vp8": "vp8_cuvid", "h264": "h264_cuvid", "hevc": "hevc_cuvid", "av1": "av1_cuvid",
+         "libdav1d": "av1_cuvid", "libvpx-vp9": "vp9_cuvid", "mpeg4": "mpeg4_cuvid"}
+CUVID_SIZE = (WIDTH * 5, HEIGHT * 5)        # 480 x 270: reduced in two steps, like the processor does (no flickering)
+
+
+def _pictures(container, stream, threads: int, device: str):
+    """(pts, frame) of a video, decoded by the processor or the graphics card."""
+    import av
+    context = stream.codec_context
+    name = context.name
+    if device == "cuvid":
+        if name not in CUVID:
+            raise ValueError(f"{name}: not decoded by the graphics card")
+        size = (context.width, context.height)
+        extra = context.extradata
+        context = av.CodecContext.create(CUVID[name], "r")
+        context.width, context.height = size
+        if extra:
+            context.extradata = extra
+        if size[0] > CUVID_SIZE[0] and size[1] > CUVID_SIZE[1]:
+            context.options = {"resize": f"{CUVID_SIZE[0]}x{CUVID_SIZE[1]}"}
+        sent = received = 0
+        last_sent = last_received = last = None
+        for packet in container.demux(stream):
+            if packet.size:
+                sent += 1
+                if packet.pts is not None:
+                    last_sent = max(packet.pts, last_sent if last_sent is not None else packet.pts)
+            for frame in context.decode(packet if packet.size else None):
+                received += 1
+                last, last_received = frame, frame.pts
+                yield frame.pts, frame
+        if received < sent * 0.9:
+            raise ValueError("pictures lost by the graphics card")
+        if last is not None and None not in (last_sent, last_received) and last_sent > last_received:
+            yield last_sent, last       # VP9 with hidden pictures: the very last one never comes out (measured on an
+        return                          # RTX 3060). The one before stands in for it: the length stays exact
+    if device:
+        for frame in container.decode(stream):
+            yield frame.pts, frame
+        return
+    stream.thread_type = "AUTO"
+    if threads:
+        context.thread_count = threads
+    if name != "vp9":
+        context.options = {**context.options, "skip_loop_filter": "all"}       # the same filter, in the other formats
+        for frame in container.decode(stream):
+            yield frame.pts, frame
+        return
+    for packet in container.demux(stream):
+        if packet.size:
+            with contextlib.suppress(IndexError):        # cut short: as it is
+                light = av.Packet(vp9_light(bytes(packet)))
+                light.pts, light.dts, light.time_base = packet.pts, packet.dts, packet.time_base
+                packet = light
+        for frame in context.decode(packet):
+            yield frame.pts, frame
+
+
 def _decode_av(source, threads: int = 0, device: str = ""):
     """source: path, or a file object (video read from an archive). (frames at FPS, real length in ms).
-    threads: of the decoder (0 = all). device: decoded by the graphics card (ValueError if it cannot)."""
+    threads: of the decoder (0 = all). device: decoded by the graphics card (an exception if it cannot)."""
     import av
     import numpy as np
     frames = []
@@ -211,19 +360,16 @@ def _decode_av(source, threads: int = 0, device: str = ""):
         source.seek(0)
     else:
         source = str(source)
-    if device:
+    if device and device != "cuvid":
         from av.codec.hwaccel import HWAccel
         extra["hwaccel"] = HWAccel(device, allow_software_fallback=False)
     with av.open(source, **extra) as container:
         stream = container.streams.video[0]
-        if not device:
-            stream.thread_type = "AUTO"
-            if threads:
-                stream.codec_context.thread_count = threads
         step = 1 / float(stream.average_rate) if stream.average_rate else 1 / FPS
+        tick = float(stream.time_base) if stream.time_base else 0.0
         start = None
-        for frame in container.decode(stream):
-            t = float(frame.time) if frame.time is not None else end + (start or 0.0)
+        for pts, frame in _pictures(container, stream, threads, device):
+            t = pts * tick if pts is not None and tick else end + (start or 0.0)
             if start is None:
                 start = t
             t -= start
@@ -255,14 +401,15 @@ def _decode_ffmpeg(path: pathlib.Path, ffmpeg: str):
     return raw[:count * WIDTH * HEIGHT].reshape(count, HEIGHT, WIDTH).astype(np.float32), int(round(count * 1000 / FPS))
 
 
-GPU_VIDEOS = 2                # videos decoded by the graphics card at once, next to those of the processor
+GPU_VIDEOS = 4                # videos decoded by the graphics card at once, next to those of the processor
+gpu_done = 0                  # scripts made with it in this session
 _gpu_lock = threading.Lock()
 _gpu_slots = threading.Semaphore(GPU_VIDEOS)
 _gpu_device: str | None = None          # None = not checked yet, "" = not used
 _gpu_tries = 0                          # videos it failed on: one of them can be in a format the card does not know
 
 
-GPU_DEVICES = ("cuda", "d3d11va") if os.name == "nt" else ("cuda",)
+GPU_DEVICES = ("cuvid", "cuda", "d3d11va") if os.name == "nt" else ("cuvid", "cuda")
 # Run by F95Checker.exe -c: exit code 10 + number of the device that works
 _GPU_TEST = """import os, sys
 n = 0
@@ -330,8 +477,10 @@ def check_gpu(source, start_cmd: list | None = None) -> str:
 use_gpu = True               # Toy settings
 
 
-def decode(source, ffmpeg: str = "", threads: int = 0):
-    """(grayscale frames [T, 54, 96] float32 at FPS, real length in ms). source: path or file object."""
+def decode(source, ffmpeg: str = "", threads: int = 0, gpu: bool = True):
+    """(grayscale frames [T, 54, 96] float32 at FPS, real length in ms). source: path or file object.
+    gpu: on the graphics card, if it was checked and is free."""
+    global gpu_done
     try:
         import av  # noqa: F401
     except ImportError:
@@ -339,9 +488,11 @@ def decode(source, ffmpeg: str = "", threads: int = 0):
         if not exe:
             raise RuntimeError("No video decoder: install PyAV (pip install av) or ffmpeg")
         return _decode_ffmpeg(source, exe)
-    if use_gpu and _gpu_device and _gpu_slots.acquire(blocking=False):
+    if gpu and use_gpu and _gpu_device and _gpu_slots.acquire(blocking=False):
         try:
-            return _decode_av(source, device=_gpu_device)
+            result = _decode_av(source, device=_gpu_device)
+            gpu_done += 1
+            return result
         except Exception:
             pass                             # format the card does not know: the processor does it
         finally:
@@ -593,12 +744,12 @@ def open_video(video: Video):
             os.unlink(tmp)
 
 
-def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "", threads: int = 0) -> pathlib.Path:
+def generate(video: Video, out_dir: pathlib.Path, ffmpeg: str = "", threads: int = 0, gpu: bool = True) -> pathlib.Path:
     """Analyse one video and write its .funscript in out_dir. Returns the script path."""
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / script_name(video.key)
     with open_video(video) as source:
-        frames, length_ms = decode(source, ffmpeg, threads)
+        frames, length_ms = decode(source, ffmpeg, threads, gpu)
     result = analyze(frames, length_ms)
     tmp_target = target.with_suffix(".tmp")
     tmp_target.write_text(json.dumps(to_funscript(result, video.key)), encoding="utf-8")

@@ -143,6 +143,10 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
 - **Préférences Ren'Py** (Settings) : passer aussi le texte non lu, **retour arrière et avance rapide toujours
   permis**, vitesse d'avance auto, volumes, mode fenêtre — appliqués une fois à chaque jeu Ren'Py (seulement là où le jeu
   est encore à sa valeur de départ).
+- **Lecture mains libres** (active par défaut dans les mêmes réglages) : en jeu, **Maj+H** et le texte avance tout seul, chaque
+  ligne restant le temps de la lire. Arrêt aux choix, attente pendant les menus, les popups, la voix, et quand le jeu n'est pas
+  devant. **Maj+Haut / Maj+Bas** : vitesse. Un clic passe à la suite. Tant que le jouet bouge avec l'animation, une ligne reste
+  au moins 10 s (réglable). Un petit « Hands-free » en haut à droite indique que le mode est actif ; un clic dessus l'arrête.
 - **What went wrong?** : s'ouvre tout seul quand un jeu lancé depuis F95Checker se ferme sur une erreur, ou clic droit →
   *What went wrong?*. Explique l'erreur et propose la correction quand il y en a une (fichiers moteur mélangés, mod
   cassé, script resté de la version précédente, fichiers manquants…).

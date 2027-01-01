@@ -50,6 +50,7 @@ from external import (
 from modules import (
     db,
     globals,
+    handsfree,
     icons,
     msgbox,
     utils,
@@ -1768,6 +1769,7 @@ RENPY_PREFS_DEFAULT = {
     "voice": None,
     "fullscreen": None,         # True / False; None = leave the game's
     "free_rollback": True,      # rollback and skipping always allowed, even where the game turns them off
+    **handsfree.DEFAULTS,       # Shift+H: the text goes on by itself
 }
 PREFS_TEMPLATE = """# Added by F95Checker (Library tools > Ren'Py preferences). Delete this file to remove it.
 # Sets your usual preferences once per F95Checker settings version, and only those still at the game's
@@ -1876,6 +1878,8 @@ def renpy_prefs_script() -> str | None:
         parts.append(PREFS_TEMPLATE.format(token=token, values=dict(sorted(values.items()))))
     if rp.get("free_rollback"):
         parts.append(FREE_ROLLBACK_SCRIPT.lstrip("\n") if not parts else FREE_ROLLBACK_SCRIPT)
+    if (reading := handsfree.script(rp)):
+        parts.append(reading.lstrip("\n") if not parts else reading)
     return "".join(parts) or None
 
 

@@ -72,6 +72,7 @@ from modules import (
     gallery,
     lock,
     globals,
+    handsfree,
     icons,
     importupdate,
     installdate,
@@ -4782,6 +4783,23 @@ class MainGUI():
                     if imgui.is_item_hovered():
                         imgui.set_tooltip("Mouse wheel up / Page Up goes back, Ctrl / Tab skips, also in games (or scenes)\n"
                                           "that turn them off, and up to 250 steps back. Minigames may be skippable too.")
+                    c, rp["handsfree"] = imgui.checkbox("Hands-free reading: Shift+H in the game###lt_rp_hf", rp["handsfree"])
+                    rp_changed |= c
+                    if imgui.is_item_hovered():
+                        imgui.set_tooltip("The text goes on by itself, each line stays the time needed to read it. Stops at choices,\n"
+                                          "and waits for the voice, the menus and the popups. Also in games without an Auto button.\n"
+                                          "Shift+Up / Shift+Down: speed. A click goes to the next line at once.")
+                    if rp["handsfree"]:
+                        imgui.set_next_item_width(right_width * 0.5)
+                        c, rp["hf_speed"] = imgui.slider_float("Reading speed###lt_rp_hf_speed", float(rp["hf_speed"]), *handsfree.SPEEDS, format="x%.1f")
+                        rp_changed |= c
+                        imgui.set_next_item_width(right_width * 0.5)
+                        c, rp["hf_hold"] = imgui.slider_int("s per line with the toy###lt_rp_hf_hold", int(rp["hf_hold"]), *handsfree.HOLDS)
+                        rp_changed |= c
+                        if imgui.is_item_hovered():
+                            imgui.set_tooltip("While the toy moves with the animation on screen, a line stays at least this long.\n0 = reading speed only.")
+                        c, rp["hf_front"] = imgui.checkbox("Waits when the game is not in front###lt_rp_hf_front", rp["hf_front"])
+                        rp_changed |= c
                     for key, label, lo, hi in (("afm_time", "Auto-forward (1 fast .. 40 slow)", 1, 40), ("music", "Music volume %", 0, 100),
                                                ("sound", "Sound volume %", 0, 100), ("voice", "Voice volume %", 0, 100)):
                         keep = rp[key] is None
