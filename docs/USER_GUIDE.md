@@ -121,6 +121,8 @@ All of them only add small files to the game's `game` folder and can be removed.
 - **What's new & progress** (right click): how much of the story you have read (from Ren'Py's own record), and what
   the last update added: new lines, words, reading time, scenes, and the save to resume from. In the game, a notice
   shows where the new content starts (Settings → *New content notice*).
+- **Keys in this game** (right click): the keys F95Checker added to this game. Ren'Py games only: nothing can be added that
+  way to Unity, Unreal or RPG Maker games (*Ren'Py only* in the Cheats column).
 - **Walkthrough** (games with cheats on): what each choice changes (points, flags, route), read from the scripts.
   *Passive* shows it after you choose, *Hints* next to each choice (Settings → *Walkthrough*). Removed with the cheats.
 - **Saves...** (right click): every save with its picture, date, version, play time and where it is in the story.
@@ -202,6 +204,9 @@ your Downloads folder; it is used instead of the Small one (slower; non-commerci
   arrows, WASD or the mouse wheel (Shift: faster), drag to look around, *Go to...* at the top right. Click: take a box (click it to
   turn it over, Esc to put it back). Double click: play. Right click: the usual menu. Tabs, filters, sorting and search change what is
   on the shelves; keep the mouse out of the picture to type. Another view button brings you back.
+  - Arcade machines, crane machine and television: walk to them (or *Go to...*), click. Esc: leave.
+  - *Watch the tape* (a box in hand): the animations of that game on the television.
+  - Cog, top right: full or light drawing (automatic by default), the life of the shop on or off, the keys shown or not.
 - **Hover slideshow**: leave the mouse on a game card, its thread screenshots play.
 - **To play** shelf: games updated since you last played (UPDATE) or installed and never launched (NEW).
 - **Continue** banner: the last game you played, with Play.

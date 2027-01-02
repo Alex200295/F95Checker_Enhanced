@@ -1,7 +1,23 @@
+## 11.2.1.13
+
+### Added:
+- **Video shop, drawn again**: a polished floor that reflects the shelves, soft shadows, neon that glows, boxes with real edges and sharper covers, a street that follows the clock of your PC (day, evening, night, sometimes rain). The drawing is chosen by the speed of your graphics card, and can be forced (cog, top right): automatic, full or light
+- **Arcade corner** by the entrance: three machines that really play, about your library (bricks made of your covers, a tape eater, and your backlog coming down on you). Best scores are kept. Nobody in front: they play by themselves
+- **Crane machine**: the boxes inside are games of yours. Catch one, and it lands in your hand
+- **Television**: take a box, then *Watch the tape*: the animations of that game on the big screen, as an old tape (its pictures when it has no animation)
+- A cat lives there. Click it
+- Ticker above the counter, employee of the month (the game you played the most), and a box that flies to your hand and back to its place
+- The cog also stops the life of the shop when you do nothing. It only moves when the window is in front
+- **Keys in this game** (right click on a game): which keys F95Checker added to it, and what they do
+
+### Fixed:
+- Games that are not made with Ren'Py (Unity, Unreal, RPG Maker...) cannot have the cheat menu, the console, hands-free reading, film mode, picture styles or the 3D window. Nothing said so: the Cheats column, the back of the box and the right click menu now do
+- Generated scripts: those left in a game by the folder mix-up fixed in 11.2.1.12 are removed at the next generation, so the number of scripts shown is right. Yours, and those of older versions, are not touched
+
 ## 11.2.1.12
 
 ### Fixed:
-- **Important: games sorted as `Game name\v0.7`** (a folder per game, a folder per version inside). The local scan took every one of those version folders for a version of all the others: games could end up with the executable of another game, and **Delete old versions could offer to delete other games**. Please update before using that button. Games sent to the wrong folder go back to theirs by themselves at the next scan (F5), with their install dates
+- **Important: games sorted as `Game name\v0.7`** (a folder per game, a folder per version inside). The local scan took every one of those version folders for a version of all the others: games could end up with the executable of another game, and **Delete old versions could offer to delete other games**. Please update before using that button. Games sent to the wrong folder go back to theirs by themselves at the next scan (the Refresh! button), with their install dates
 - Delete old versions: a folder that has the name of another game of your library is refused, whatever the list says
 - Updates installed as `Game name\v0.8` are now recognized as newer versions of `Game-0.7-pc`, wherever they are
 - **Generated scripts that failed**:

@@ -2,10 +2,26 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.13
+
+### Ajouté :
+- **Vidéoclub redessiné** : un sol ciré qui reflète les étagères, des ombres douces, des néons qui brillent, des boîtes avec de vraies arêtes et des jaquettes plus nettes, une rue qui suit l'heure de ton PC (jour, soir, nuit, parfois la pluie). Le dessin s'adapte à la vitesse de ta carte graphique, et se force avec l'engrenage en haut à droite : automatic, full ou light
+- **Coin arcade** près de l'entrée : trois bornes qui se jouent vraiment, sur le thème de ta bibliothèque (des briques faites de tes jaquettes, un mangeur de cassettes, et ta pile de jeux en retard qui te descend dessus). Les meilleurs scores sont gardés. Sans joueur, elles jouent toutes seules
+- **Machine à pince** : les boîtes dedans sont des jeux à toi. Attrapes-en une, elle arrive dans ta main
+- **Télévision** : prends une boîte, puis *Watch the tape* : les animations de ce jeu sur le grand écran, façon vieille cassette (ses images s'il n'a pas d'animation)
+- Un chat habite là. Clique dessus
+- Bandeau lumineux au-dessus du comptoir, employé du mois (le jeu auquel tu as le plus joué), et la boîte qui vole jusqu'à ta main puis retourne à sa place
+- L'engrenage arrête aussi la vie du magasin quand tu ne fais rien. Il ne bouge que si la fenêtre est devant
+- **Keys in this game** (clic droit sur un jeu) : les touches que F95Checker a ajoutées à ce jeu, et ce qu'elles font
+
+### Corrigé :
+- Les jeux qui ne sont pas faits avec Ren'Py (Unity, Unreal, RPG Maker...) ne peuvent pas avoir le menu de triche, la console, la lecture mains libres, le mode film, les styles d'image ni la fenêtre 3D. Rien ne le disait : la colonne Cheats, le dos de la boîte et le clic droit le disent maintenant
+- Scripts générés : ceux laissés dans un jeu par le mélange de dossiers corrigé en 11.2.1.12 sont retirés à la prochaine génération, et le nombre de scripts affiché est donc juste. Les tiens et ceux des versions plus anciennes ne sont pas touchés
+
 ## 11.2.1.12
 
 ### Corrigé :
-- **Important : jeux rangés en `Nom du jeu\v0.7`** (un dossier par jeu, puis un dossier par version). L'analyse locale prenait chacun de ces dossiers de version pour une version de tous les autres : des jeux pouvaient se retrouver avec l'exe d'un autre jeu, et **Delete old versions pouvait proposer de supprimer d'autres jeux**. Mets à jour avant d'utiliser ce bouton. Les jeux envoyés au mauvais endroit reviennent tout seuls dans leur dossier au prochain scan (F5), avec leurs dates d'installation
+- **Important : jeux rangés en `Nom du jeu\v0.7`** (un dossier par jeu, puis un dossier par version). L'analyse locale prenait chacun de ces dossiers de version pour une version de tous les autres : des jeux pouvaient se retrouver avec l'exe d'un autre jeu, et **Delete old versions pouvait proposer de supprimer d'autres jeux**. Mets à jour avant d'utiliser ce bouton. Les jeux envoyés au mauvais endroit reviennent tout seuls dans leur dossier au prochain scan (bouton Refresh!), avec leurs dates d'installation
 - Delete old versions : un dossier qui porte le nom d'un autre jeu de ta bibliothèque est refusé, quoi que dise la liste
 - Les mises à jour installées en `Nom du jeu\v0.8` sont maintenant reconnues comme plus récentes que `NomDuJeu-0.7-pc`, où qu'elles soient
 - **Scripts générés en échec** :

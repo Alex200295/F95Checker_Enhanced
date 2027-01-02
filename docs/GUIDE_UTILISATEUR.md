@@ -132,6 +132,8 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
 - **What's new & progress** (clic droit) : la part de l'histoire que tu as lue (d'après l'enregistrement de Ren'Py
   lui-même), et ce que la dernière mise à jour a ajouté : répliques, mots, temps de lecture, scènes, et la save d'où
   reprendre. En jeu, une notice montre où commence le nouveau contenu (Settings → *New content notice*).
+- **Keys in this game** (clic droit) : les touches que F95Checker a ajoutées à ce jeu. Jeux Ren'Py seulement : rien ne peut
+  s'ajouter de cette façon aux jeux Unity, Unreal ou RPG Maker (*Ren'Py only* dans la colonne Cheats).
 - **Walkthrough** (jeux avec les cheats activés) : ce que change chaque choix (points, drapeaux, route), lu dans les
   scripts. *Passive* l'affiche après ton choix, *Hints* à côté de chaque choix (Settings → *Walkthrough*). Retiré avec
   les cheats.
@@ -221,6 +223,9 @@ ne peut pas être fourni).
   boîte (clique dessus pour la retourner, Échap pour la reposer). Double clic : jouer. Clic droit : le menu habituel. Les onglets, les
   filtres, le tri et la recherche changent ce qu'il y a sur les étagères ; sors la souris de l'image pour taper une recherche. Un autre
   bouton d'affichage te ramène à la vue normale.
+  - Bornes d'arcade, machine à pince et télévision : approche-toi (ou *Go to...*), clique. Échap : quitter.
+  - *Watch the tape* (une boîte en main) : les animations de ce jeu sur la télévision.
+  - Engrenage en haut à droite : dessin complet ou léger (automatique par défaut), vie du magasin, touches affichées ou non.
 - **Diaporama au survol** : laisse la souris sur la carte d'un jeu, ses captures du thread défilent.
 - Étagère **To play** : les jeux mis à jour depuis ta dernière partie (UPDATE) ou installés et jamais lancés (NEW).
 - Bandeau **Continue** : le dernier jeu lancé, avec Play.

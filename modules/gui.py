@@ -1903,6 +1903,15 @@ class MainGUI():
             "Install a downloaded update archive (.zip / .7z / .rar) into this game's folder, replacing its files.",
             text=None,
         )
+        if game and installdate.engine_now(game):
+            renpy = installdate.engine_now(game) == "Ren'Py"
+            if imgui.selectable(f"{icons.keyboard_outline} Keys in this game{'' if renpy else ': none (not Ren' + chr(39) + 'Py)'}", False)[0]:
+                installdate.open_shortcuts_popup(game)
+            self.draw_hover_text(
+                "What F95Checker adds to this game and with which keys: cheats, hands-free reading, film mode,\n"
+                "picture styles, 3D window. Ren'Py games only.",
+                text=None,
+            )
         if game and installdate.engine_now(game) == "Ren'Py":
             cheats_on = installdate.cheats_enabled(game)
             if imgui.selectable(f"{icons.cheese} {'Disable' if cheats_on else 'Enable'} Cheats", False)[0]:
@@ -3978,7 +3987,10 @@ class MainGUI():
                         case cols.engine.index:
                             imgui.text(installdate.local_engine(game) or game.type.name)
                         case cols.cheats.index:
-                            imgui.text(installdate.local_cheats_display(game))
+                            if (cheats := installdate.local_cheats_display(game)) or installdate.local_engine(game) in ("", "Ren'Py"):
+                                imgui.text(cheats)
+                            else:
+                                imgui.text_disabled("Ren'Py only")
                         case cols.toy.index:
                             imgui.text(toy.toy_display(game))
                         case cols.finished.index:

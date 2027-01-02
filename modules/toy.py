@@ -1035,6 +1035,32 @@ def forget_scripts(game_id: int, wrong_dir: pathlib.Path, own_dir: pathlib.Path)
     return gone
 
 
+def tidy_scripts(game_id: int, videos: list) -> int:
+    """Scripts left here by a folder mix-up (before 11.2.1.12): generated, for an animation that this game does not have,
+    and that is also among the scripts of another game. Anything else stays: an older version, a drive that is missing, yours."""
+    folder, own = scripts_dir(game_id), {toygen.script_name(v.key) for v in videos}
+    try:
+        strange = {e.name for e in os.scandir(folder) if e.name.endswith(".funscript")} - own
+        others = [pathlib.Path(e.path) for e in os.scandir(folder.parent) if e.is_dir() and e.name != folder.name] if strange else []
+    except OSError:
+        return 0
+    gone = 0
+    for other in others:
+        if not strange:
+            break
+        with contextlib.suppress(OSError):
+            for name in strange & set(os.listdir(other)):
+                mine, theirs = toygen.load_script(folder / name), toygen.load_script(other / name)
+                if mine and theirs and mine.generated and theirs.generated and mine.duration_ms == theirs.duration_ms:
+                    (folder / name).unlink()
+                    strange.discard(name)
+                    gone += 1
+    if gone:
+        _log(f"{gone} scripts of another game removed from {folder.name}")
+        _count_cache.pop(game_id, None)
+    return gone
+
+
 def toy_display(game: Game) -> str:
     """Toy column: what sync this game gets (never blocks the GUI)."""
     native = _native_cache.get(game.id)
@@ -1318,6 +1344,8 @@ async def generate_scripts(game: Game, regenerate=False):
             return
         videos = await loop.run_in_executor(None, toygen.list_videos, game_dir)
         out = scripts_dir(game.id)
+        if videos:
+            await loop.run_in_executor(None, tidy_scripts, game.id, videos)
         todo = videos if regenerate else await loop.run_in_executor(None, toygen.to_make, videos, out)
         job.total = len(todo)
         job.no_picture = 0 if regenerate else await loop.run_in_executor(None, toygen.without_picture, videos, out)
@@ -1477,6 +1505,8 @@ async def generate_all_scripts():
             if game_dir is None or resolve_mode(game) != "B":
                 return []
             videos = toygen.list_videos(game_dir)
+            if videos:
+                tidy_scripts(game.id, videos)
             todo = toygen.to_make(videos, scripts_dir(game.id))
             left_out = toygen.without_picture(videos, scripts_dir(game.id))
             with job.lock:
@@ -1484,8 +1514,14 @@ async def generate_all_scripts():
                 job.kept += len(videos) - len(todo) - left_out
             return todo
 
+        def tidy_others():
+            for game in list(globals.games.values()):       # Unity, Unreal...: no generated script is ever used there
+                if (engine_of(game) or "Ren'Py") != "Ren'Py" and scripts_dir(game.id).is_dir():
+                    tidy_scripts(game.id, [])
+
         async def list_all():
             try:
+                await loop.run_in_executor(lister, tidy_others)
                 found = [loop.run_in_executor(lister, find, game) for game in games]
                 for game, listing in zip(games, found):
                     todo = []

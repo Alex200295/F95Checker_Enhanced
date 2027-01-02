@@ -1846,6 +1846,40 @@ def local_cheats_display(game: Game) -> str:
     return ", ".join(local_info().get(game.id, {}).get("cheats") or [])
 
 
+def shortcuts(game: Game) -> tuple[str, list[tuple]]:
+    """Keys that F95Checker adds to this game: (in a few words, [(key, what it does)]). Only Ren'Py games can have them:
+    their scripts are read when the game starts. Nothing can be added that way to a Unity, Unreal or RPG Maker game."""
+    engine = engine_now(game)
+    if engine != "Ren'Py":
+        return (f"no added key ({engine.split(' (')[0]})" if engine else "?"), []
+    keys, folder, rp = [], _console_path(game), renpy_prefs()
+    with contextlib.suppress(Exception):
+        from modules import cheatsheet
+        if cheatsheet.menu_enabled(game):
+            keys.append(("Shift+C", "cheat menu: money, points, stats and flags of this game"))
+    if folder is not None and folder.is_file():
+        keys.append(("Shift+O", "developer console"))
+    if folder is not None and folder.with_name(PREFS_FILE).is_file() and rp["on"]:
+        for name, key, text in (("handsfree", "Shift+H", "hands-free reading: the text goes on by itself"), ("film", "Shift+F", "film mode: the choices too"),
+                                ("styles", "Shift+S", "picture styles: Cinema, VHS, Comic book, Neon, Film noir"), ("window3d", "Shift+W", "3D window: the picture follows your head (webcam)")):
+            if rp.get(name) and (name != "film" or rp.get("handsfree")):
+                keys.append((key, text))
+    return ("Shift + " + ", ".join(key[-1] for key, _ in keys) if keys else "none yet: run a scan"), keys
+
+
+def open_shortcuts_popup(game: Game):
+    engine, keys = engine_now(game), shortcuts(game)[1]
+    if engine != "Ren'Py":
+        text = (f"{game.name} is made with {engine or 'an engine that was not recognized'}.\n\n"
+                "The cheat menu, the console, hands-free reading, film mode, picture styles and the 3D window exist in Ren'Py games only:\n"
+                "F95Checker adds them as scripts that Ren'Py reads when the game starts. Other engines have nothing like it.")
+    elif keys:
+        text = f"In {game.name}:\n\n" + "\n".join(f" {key}   {what}" for key, what in keys) + "\n\nOn and off for all games: Library tools > Settings."
+    else:
+        text = f"Nothing was added to {game.name} yet: right click > Scan Local Copy, or Library tools > Settings > Apply to all Ren'Py games now."
+    utils.push_popup(msgbox.msgbox, "Keys in this game", text, MsgBox.info)
+
+
 def _main_exe(game: Game) -> pathlib.Path | None:
     base = _exe_dir()
     for executable in game.executables:
