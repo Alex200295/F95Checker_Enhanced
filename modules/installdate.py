@@ -69,7 +69,8 @@ LOG_PREFIX = "[LocalScan]"
 EXCLUDED_DIRS = {
     "saves", "save", "savedata", "cache", "logs", "log", "__pycache__", "screenshots", "crashes", "temp", "tmp",
     # added next to games by F95Checker / graphics mods, not by a game update
-    "reshade-shaders", "_f95checker_dlss5", "_disabled_mods", "_f95checker_old_engine", "_f95checker_mod_backup",
+    "reshade-shaders", "_f95checker_dlss5", "_disabled_mods", "_f95checker_old_engine", "_f95checker_old_scripts",
+    "_f95checker_mod_backup",
     "_f95checker_original", "_f95depth",
 }
 EXCLUDED_FILES = {

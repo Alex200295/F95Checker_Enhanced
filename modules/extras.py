@@ -36,6 +36,7 @@ from modules import (
     icons,
     installdate,
     msgbox,
+    oldscripts,
     utils,
 )
 
@@ -521,6 +522,12 @@ _TWICE_RE = _re.compile(r"(\S+) is defined twice", _re.I)
 _ID_TWICE_RE = _re.compile(r"Line with id (\S+) appeared twice, at (\S+?):\d+ and (\S+?):\d+", _re.I)
 _FILE_RE = _re.compile(r'File "([^"]+)", line (\d+)')
 _GL_RE = _re.compile(r"OpenGL|glGetString|\bGL_\w+|angle|Could not set video mode|shader|GLES|renderer", _re.I)
+# a save whose scene no longer exists in this version: Ren'Py has one message for it, whatever the game
+_OTHER_SAVE_RE = _re.compile(r"Could not load the game\b|script changed in an incompatible way", _re.I)
+# a text translated twice in the same language: a translation of the older version next to the new one
+_TRANSLATED_RE = _re.compile(r"A translation for .* already exists at (\S+?):\d+", _re.S)
+# Ren'Py failed a second time while drawing its own error screen: the first error is the real one
+_CHAINED = "During handling of the above exception, another exception occurred:"
 _SAVE_RE = _re.compile(r"loadsave\.py|in load\b|UnpicklingError|while loading", _re.I)
 
 
@@ -531,7 +538,7 @@ class Diagnosis:
     error: str                      # the error line
     culprit: str = ""               # last game file of the trace ("game/x.rpy")
     line: int = 0
-    kind: str = "other"             # missing / engine / twice / mod / save / graphics / memory / other
+    kind: str = "other"             # missing / engine / old / twice / mod / save / graphics / memory / other
     explain: str = ""
     actions: list = dataclasses.field(default_factory=list)   # (label, callable returning a result text)
 
@@ -552,6 +559,14 @@ def _error_line(top: str) -> str:
     return lines[-1].strip() if lines else ""
 
 
+def _first_error(text: str) -> str:
+    """The short trace, without what Ren'Py adds when its error screen fails too (the game was not ready yet)."""
+    top = text.split("-- Full Traceback", 1)[0]
+    if _CHAINED in top and "renpy/display/error.py" in text.replace("\\", "/"):
+        return top.split(_CHAINED, 1)[0]
+    return top
+
+
 def diagnose(game: Game) -> Diagnosis | None:
     path = _crash_file(game)
     if path is None:
@@ -560,7 +575,7 @@ def diagnose(game: Game) -> Diagnosis | None:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    top = text.split("-- Full Traceback", 1)[0]
+    top = _first_error(text)
     error = _error_line(top) if path.name == "traceback.txt" else \
         next((l.strip() for l in top.splitlines() if l.strip().startswith("File ")), _error_line(top))
     files = [(f, int(n)) for f, n in _FILE_RE.findall(top) if not f.replace("\\", "/").startswith(("renpy/", "lib/"))]
@@ -580,6 +595,13 @@ def diagnose(game: Game) -> Diagnosis | None:
                      "Fix: the old engine files are moved to _f95checker_old_engine (not deleted).")
         d.actions.append(("Fix the engine files", lambda: _fix_engine(game)))
         return d
+    # a save of another version: nothing is wrong with the game
+    if _OTHER_SAVE_RE.search(error):
+        d.kind = "save"
+        d.explain = ("The game itself works: it is the save you opened. It was made with another version of the game, and the scene\n"
+                     "where you stopped has been written again since. It cannot be repaired.\n"
+                     "Try another save (an earlier one sometimes opens), or start a new game.")
+        return d
     # 2. a mod: the file at fault was installed by F95Checker, or looks like a mod
     mod = _installed_mod_with(game, d.culprit) if d.culprit else None
     if mod is not None:
@@ -593,6 +615,24 @@ def diagnose(game: Game) -> Diagnosis | None:
         d.explain = (f"The error is in {d.culprit}, which looks like a mod (walkthrough / cheat / gallery...):\n"
                      "probably made for another version. Disable it: moved to _disabled_mods (move it back to undo).")
         d.actions.append((f"Disable {rel}", lambda: _disable(game, rel)))
+        return d
+    translated = _TRANSLATED_RE.search(top)
+    if translated and exe is not None and d.culprit.startswith("game/tl/"):
+        d.kind = "old"
+        d.explain = (f"The same text is translated twice, in {d.culprit} and in {translated[1]}: a translation of an older version\n"
+                     "was left behind when an update was extracted over it. Set the old scripts aside (some seconds in a big game):\n"
+                     f"moved to {oldscripts.OLD_SCRIPTS_DIR}, not deleted. Then start the game again.")
+        d.actions.append(("Set aside the old translations", lambda: _set_aside_scripts(game, translations=True)))
+        return d
+    # scripts of the older version left next to the new ones (update extracted over it, or a script the developer moved)
+    old = _old_scripts(game, exe) if exe is not None and d.culprit.startswith("game/") else []
+    if old:
+        d.kind = "old"
+        d.explain = (f"The game folder holds scripts of two versions: {len(old)} file(s) of an older one were left behind when an\n"
+                     f"update was extracted over it, and the game reads both (e.g. {old[0].relative_to(exe.parent).as_posix()}).\n"
+                     f"Set them aside, with the old translations: moved to {oldscripts.OLD_SCRIPTS_DIR}, not deleted.\n"
+                     "Then start the game again.")
+        d.actions.append(("Set aside the old scripts", lambda: _set_aside_scripts(game, translations=True)))
         return d
     # 3. defined twice: an old script left next to the new one
     twice = _TWICE_RE.search(text) or _ID_TWICE_RE.search(text)
@@ -651,6 +691,20 @@ def diagnose(game: Game) -> Diagnosis | None:
     d.explain = (f"Error in {d.culprit}, line {d.line}." if d.culprit else "Error inside the Ren'Py engine.") + \
         "\nNo known fix: the full text is in the file below (the game's thread often has the answer)."
     return d
+
+
+def _old_scripts(game: Game, exe: pathlib.Path, translations=False) -> list[pathlib.Path]:
+    try:
+        return oldscripts.find(exe.parent / "game", keep=installdate.installed_mod_paths(game, exe), translations=translations)
+    except Exception as exc:
+        _log(f"Old scripts of {game.name}: {exc!r}")
+        return []
+
+
+def _set_aside_scripts(game: Game, translations=False) -> str:
+    exe = installdate._main_exe(game)
+    moved = oldscripts.set_aside(exe.parent, _old_scripts(game, exe, translations)) if exe is not None else 0
+    return f"{moved} old script(s) set aside: start the game again." if moved else "Nothing to set aside any more."
 
 
 def _has_game_scripts(game_dir: pathlib.Path) -> bool:

@@ -90,6 +90,8 @@ first.
 WinRAR installed). A preview shows the target folder, the files replaced / added, the version, and offers to rename the
 folder to the new version. **Install** extracts on the same drive, checks that the game isn't running, copies its saves,
 replaces the files, ticks Installed and dates it today. Files missing from the archive (your mods, saves) are kept.
+Ren'Py games: scripts of the older version that the new one moved elsewhere are set aside in `_f95checker_old_scripts`, in
+the game folder (the game would read both and could stop at start). Nothing is deleted.
 
 **Downloads watcher** (on by default, watches your Downloads folder): when an archive that looks like one of your games
 finishes downloading, a window offers **Import into <game>**.
@@ -146,7 +148,7 @@ All of them only add small files to the game's `game` folder and can be removed.
   The pictures of the webcam are looked at in memory on your PC, never recorded nor sent.
 - **What went wrong?**: opens by itself when a game launched from F95Checker closes on an error, or right click → *What
   went wrong?*. It explains the error and offers the fix when there is one (mixed engine files, broken mod, a script left
-  from the previous version, missing files…).
+  from the previous version, missing files…). It also tells when the game is fine and only the save you opened is from another version.
 - **Install a mod** (right click): from the archive or the extracted folder; placed where the mod expects it, saves
   backed up, replaced files kept. Right click → *Installed mods* → **Uninstall** puts everything back.
 - **Mods & extras** (Toy & Discover → *Mods: List*): mod / walkthrough / patch links found in your games' threads.

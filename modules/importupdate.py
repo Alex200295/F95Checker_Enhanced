@@ -16,7 +16,8 @@ Import Update: install a downloaded update archive (.zip / .7z / .rar) into a ga
  7. Installed is ticked (when the archive version is the latest or unreadable), the install date
     is today, and the game is rescanned (exe, size, engine).
 
-Files present in the game but not in the archive are kept (like extracting over it by hand).
+Files present in the game but not in the archive are kept (like extracting over it by hand), except what would stop a
+Ren'Py game: the older engine files, and the older scripts that the new version moved (oldscripts.py). Both are set aside.
 """
 import asyncio
 import contextlib
@@ -43,6 +44,7 @@ from modules import (
     icons,
     installdate,
     msgbox,
+    oldscripts,
     utils,
 )
 
@@ -307,14 +309,32 @@ def _backup_saves(plan: Plan, label: str = "before import") -> pathlib.Path | No
 ENGINE_DIRS = ("renpy", "lib")
 
 
+def _whole_game(dest: pathlib.Path, installed: list[pathlib.Path]) -> bool:
+    """The archive brought a whole Ren'Py engine: a complete game, not a patch."""
+    engine_files = [p for p in installed if p.relative_to(dest).parts[:1] == ("renpy",)]
+    return len(engine_files) >= 20 and (dest / "renpy" / "__init__.py").is_file()
+
+
+def _set_aside_old_scripts(plan: Plan, installed: list[pathlib.Path]) -> int:
+    """Scripts of the previous version that the new one has somewhere else. Never stops the update."""
+    if not _whole_game(plan.dest, installed):
+        return 0
+    try:
+        new = {os.path.normcase(str(p)) for p in installed}
+        keep = installdate.installed_mod_paths(plan.game, plan.exe)
+        return oldscripts.set_aside(plan.dest, oldscripts.find(plan.dest / "game", new, keep))
+    except Exception:
+        _log(error.traceback())
+        return 0
+
+
 def _set_aside_old_engine(dest: pathlib.Path, installed: list[pathlib.Path]) -> int:
     """The archive brought a whole Ren'Py engine: engine files it does not have are the previous engine's.
     Left there they can stop the game from starting (e.g. 00layeredimage.rpy next to 00layeredimage_ren.py),
     so they are moved to <game>/_f95checker_old_engine/ (not deleted). Returns how many."""
     new = {os.path.normcase(str(p)) for p in installed}
-    engine_files = [p for p in installed if p.relative_to(dest).parts[:1] == ("renpy",)]
-    if len(engine_files) < 20 or not (dest / "renpy" / "__init__.py").is_file():
-        return 0                            # a patch, not a whole engine
+    if not _whole_game(dest, installed):
+        return 0
     moved = 0
     for sub in ENGINE_DIRS:
         for current, _, names in os.walk(dest / sub):
@@ -359,13 +379,19 @@ def _install(plan: Plan, job: Job) -> str:
                 raise IsADirectoryError(f"{dst} is a folder in the game but a file in the archive")
             os.replace(src, dst)            # same drive: instant, overwrites
             job.done += 1
-        old_engine = _set_aside_old_engine(plan.dest, [dst for _, dst in moves])
+        installed = [dst for _, dst in moves]
+        old_engine = _set_aside_old_engine(plan.dest, installed)
+        job.phase = "Looking for scripts of the previous version..."
+        old_scripts = _set_aside_old_scripts(plan, installed)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     lines = [f"{len(moves)} files installed into {plan.dest} ({plan.replaced} replaced, {plan.added} new)."]
     if old_engine:
         lines.append(f"{old_engine} file(s) of the previous Ren'Py engine set aside in {installdate.OLD_ENGINE_DIR} "
                      "(an old engine file left next to the new one stops the game from starting).")
+    if old_scripts:
+        lines.append(f"{old_scripts} script file(s) of the previous version set aside in {oldscripts.OLD_SCRIPTS_DIR}: the new version "
+                     "has them somewhere else, and the game would have read both.")
     if backup:
         lines.append(f"Saves backed up to {backup}.")
     return "\n".join(lines)
@@ -437,8 +463,8 @@ async def run_import(plan: Plan, job: Job):
         installdate.save_local_info()
         await installdate._record_install_date(game, int(time.time()), plan.new_name or plan.dest.name, replace_newer=False)
         _log(f"'{game.name}': {summary!r}")
-        job.result = summary + "\n\nYou can now delete the archive. Back up note: files of the old version that the update "\
-                               "no longer has were kept (as when extracting over it by hand)."
+        job.result = summary + "\n\nYou can now delete the archive. Good to know: the other files of the old version that the "\
+                               "update no longer has were kept (as when extracting over it by hand)."
         try:
             await installdate.scan_library(game, manual=False)
         except Exception:
@@ -548,7 +574,8 @@ def _open_preview(plan: Plan):
             imgui.text_colored(plan.looks_wrong, 0.95, 0.69, 0.10)
             _, confirm_wrong[0] = imgui.checkbox("I'm sure, install it anyway", confirm_wrong[0])
         imgui.text_disabled("Saves inside the game folder are backed up first. Extraction goes to a temporary folder:\n"
-                            "if it fails, the game is not touched. Files the archive doesn't have are kept.")
+                            "if it fails, the game is not touched. Files the archive doesn't have are kept, except old Ren'Py\n"
+                            "scripts that the new version moved: set aside, not deleted.")
 
     def start():
         if plan.looks_wrong and not confirm_wrong[0]:

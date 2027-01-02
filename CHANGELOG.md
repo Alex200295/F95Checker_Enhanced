@@ -1,3 +1,12 @@
+## 11.2.1.14
+
+### Fixed:
+- **Import Update, Ren'Py games**: when the developer moves a script to another folder, the script of the older version stayed next to the new one. The game read both, and could stop at start. The same goes for translations that translate a text again. These old scripts are now set aside in `_f95checker_old_scripts` in the game folder (nothing is deleted), and the summary says how many. Mods, added translations and patches are not touched
+- **What went wrong?**:
+  - When Ren'Py fails a second time while it shows an error, the first error is now displayed: the real one
+  - Scripts of an older version left in the folder are found, for updates extracted by hand too, with a button to set them aside
+  - A save of another version is recognized: the game itself works, and the window says so
+
 ## 11.2.1.13
 
 ### Added:

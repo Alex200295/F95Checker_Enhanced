@@ -97,6 +97,8 @@ demande 7-Zip ou WinRAR installé). Un aperçu montre le dossier cible, les fich
 propose de renommer le dossier à la nouvelle version. **Install** extrait sur le même disque, vérifie que le jeu n'est pas
 lancé, copie ses sauvegardes, remplace les fichiers, coche Installed et le date du jour. Les fichiers absents de l'archive
 (tes mods, tes sauvegardes) sont gardés.
+Jeux Ren'Py : les scripts de l'ancienne version que la nouvelle a déplacés sont mis de côté dans `_f95checker_old_scripts`,
+dans le dossier du jeu (le jeu lirait les deux et pourrait planter au démarrage). Rien n'est supprimé.
 
 **Surveillance des téléchargements** (active par défaut, sur ton dossier Téléchargements) : quand une archive qui
 ressemble à un de tes jeux finit de se télécharger, une fenêtre propose **Import into <jeu>**.
@@ -160,7 +162,7 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
   Les images de la webcam sont regardées en mémoire sur ton PC, jamais enregistrées ni envoyées.
 - **What went wrong?** : s'ouvre tout seul quand un jeu lancé depuis F95Checker se ferme sur une erreur, ou clic droit →
   *What went wrong?*. Explique l'erreur et propose la correction quand il y en a une (fichiers moteur mélangés, mod
-  cassé, script resté de la version précédente, fichiers manquants…).
+  cassé, script resté de la version précédente, fichiers manquants…). Elle dit aussi quand le jeu va bien et que seule la sauvegarde ouverte vient d'une autre version.
 - **Install a mod** (clic droit) : depuis l'archive ou le dossier extrait ; posé là où le mod l'attend, sauvegardes
   copiées, fichiers remplacés gardés. Clic droit → *Installed mods* → **Uninstall** remet tout comme avant.
 - **Mods & extras** (Toy & Discover → *Mods: List*) : liens de mods / walkthrough / patchs trouvés dans les threads de

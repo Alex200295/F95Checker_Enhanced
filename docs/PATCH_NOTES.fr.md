@@ -2,6 +2,15 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.14
+
+### Corrigé :
+- **Import Update, jeux Ren'Py** : quand le développeur déplace un script dans un autre dossier, celui de l'ancienne version restait à côté du nouveau. Le jeu lisait les deux, et pouvait planter au démarrage. Pareil pour les traductions qui traduisent deux fois le même texte. Ces vieux scripts sont maintenant mis de côté dans `_f95checker_old_scripts`, dans le dossier du jeu (rien n'est supprimé), et le résumé dit combien. Les mods, les traductions ajoutées et les patchs ne sont pas touchés
+- **What went wrong?** :
+  - Quand Ren'Py plante une deuxième fois en affichant une erreur, c'est maintenant la première qui est montrée : la vraie
+  - Les scripts d'une ancienne version restés dans le dossier sont trouvés, même si la mise à jour a été extraite à la main, avec un bouton pour les mettre de côté
+  - Une sauvegarde d'une autre version est reconnue : le jeu lui-même marche, et la fenêtre le dit
+
 ## 11.2.1.13
 
 ### Ajouté :
