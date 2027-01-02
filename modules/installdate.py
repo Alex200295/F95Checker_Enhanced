@@ -1873,7 +1873,8 @@ def open_shortcuts_popup(game: Game):
     if engine != "Ren'Py":
         text = (f"{game.name} is made with {engine or 'an engine that was not recognized'}.\n\n"
                 "The cheat menu, the console, hands-free reading, film mode, picture styles and the 3D window exist in Ren'Py games only:\n"
-                "F95Checker adds them as scripts that Ren'Py reads when the game starts. Other engines have nothing like it.")
+                "F95Checker adds them as scripts that Ren'Py reads when the game starts. Other engines have nothing like it.\n\n"
+                "For money, points or energy: right click > Change a number, while the game runs.")
     elif keys:
         text = f"In {game.name}:\n\n" + "\n".join(f" {key}   {what}" for key, what in keys) + "\n\nOn and off for all games: Library tools > Settings."
     else:

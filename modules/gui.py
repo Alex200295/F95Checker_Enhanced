@@ -86,6 +86,7 @@ from modules import (
     showcase,
     storyindex,
     toy,
+    trainer,
     utils,
     videoshop,
     visuals,
@@ -1912,6 +1913,14 @@ class MainGUI():
                 "picture styles, 3D window. Ren'Py games only.",
                 text=None,
             )
+        if game and trainer.offered(game):
+            if imgui.selectable(f"{icons.cheese} Change a number...", False)[0]:
+                trainer.open_popup(game)
+            self.draw_hover_text(
+                "Money, points, energy... while the game runs: type the number on the screen, make it change,\n"
+                "type the new one, then choose the one you want. For games that are not made with Ren'Py.",
+                text=None,
+            )
         if game and installdate.engine_now(game) == "Ren'Py":
             cheats_on = installdate.cheats_enabled(game)
             if imgui.selectable(f"{icons.cheese} {'Disable' if cheats_on else 'Enable'} Cheats", False)[0]:
@@ -2747,6 +2756,10 @@ class MainGUI():
                 imgui.same_line()
                 if imgui.button(f"{icons.clipboard_list_outline} Cheat sheet"):
                     cheatsheet.open_popup(game)
+            elif trainer.offered(game):
+                imgui.same_line()
+                if imgui.button(f"{icons.cheese} Change a number"):
+                    trainer.open_popup(game)
             if game.installed != game.version and not game.custom and game.downloads:
                 imgui.same_line()
                 if imgui.button(f"{icons.download} Download Update"):
@@ -3990,7 +4003,7 @@ class MainGUI():
                             if (cheats := installdate.local_cheats_display(game)) or installdate.local_engine(game) in ("", "Ren'Py"):
                                 imgui.text(cheats)
                             else:
-                                imgui.text_disabled("Ren'Py only")
+                                imgui.text_disabled("Change a number")
                         case cols.toy.index:
                             imgui.text(toy.toy_display(game))
                         case cols.finished.index:

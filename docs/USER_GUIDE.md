@@ -11,7 +11,7 @@ Contents:
 [3. Library tools](#3-library-tools-and-settings) ·
 [4. Updates](#4-updates) ·
 [5. Status tab](#5-the-status-tab) ·
-[6. Ren'Py tools](#6-renpy-tools) ·
+[6. Cheats and tools](#6-cheats-and-tools) ·
 [7. HD & 60 fps](#7-hd--60-fps) ·
 [8. 3D & living pictures](#8-3d--living-pictures) ·
 [9. Library extras](#9-library-extras) ·
@@ -106,9 +106,24 @@ button (update, folder, size and compression, cheats, gallery, cheat menu, HD & 
 
 ![Status tab](images/status-tab.png)
 
-## 6. Ren'Py tools
+## 6. Cheats and tools
 
-All of them only add small files to the game's `game` folder and can be removed.
+### Games that are not made with Ren'Py
+
+**Change a number** (right click, or the game info): money, points, energy... in Unity, Unreal, RPG Maker or Godot games.
+
+1. Start the game, **save**, and go where the number is on the screen. In F95Checker: right click → *Change a number*, type
+   it as the game shows it, **Search**.
+2. Back in the game, make it change (spend or earn a little), then type the new one: **Search again**. Once more if many
+   places are left.
+3. Type the number you want: **Change**. *Keep it* writes it again all the time (energy that never goes down).
+
+Only the memory of the running game changes: search again each time you start it. Some games show the new number after the
+next change only. A few hide or encode their numbers: nothing is found then. 0, 1 or 100 are everywhere: change them first.
+
+### Ren'Py games
+
+These tools only add small files to the game's `game` folder and can be removed.
 
 - **Console** (on by default): in the game, **Shift+O** opens the console, **Shift+D** the developer menu. Right click →
   *Disable Cheats* removes it from this game and keeps it removed.
@@ -124,7 +139,7 @@ All of them only add small files to the game's `game` folder and can be removed.
   the last update added: new lines, words, reading time, scenes, and the save to resume from. In the game, a notice
   shows where the new content starts (Settings → *New content notice*).
 - **Keys in this game** (right click): the keys F95Checker added to this game. Ren'Py games only: nothing can be added that
-  way to Unity, Unreal or RPG Maker games (*Ren'Py only* in the Cheats column).
+  way to Unity, Unreal or RPG Maker games. For these, see *Change a number* below.
 - **Walkthrough** (games with cheats on): what each choice changes (points, flags, route), read from the scripts.
   *Passive* shows it after you choose, *Hints* next to each choice (Settings → *Walkthrough*). Removed with the cheats.
 - **Saves...** (right click): every save with its picture, date, version, play time and where it is in the story.

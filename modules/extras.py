@@ -1037,6 +1037,10 @@ def draw_status_tab(gui, game: Game):
             warn if crash else good)
         if crash:
             act("What went wrong?", lambda: open_diagnosis_popup(game), "crash")
+    elif s["engine"]:
+        from modules import trainer
+        row("Cheats", "money, points, energy... while the game runs")
+        act("Change a number...", lambda: trainer.open_popup(game), "trainer")
     # toy
     row("Toy", s["toy"])
     act("Panel", lambda: toy.open_panel(game), "toy")

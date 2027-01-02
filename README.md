@@ -38,6 +38,7 @@ Linux and macOS builds are made too, without the bundled tools (the features tha
 | **Updates** | **Updates to do** list with the changelog since your version, **Download** in your browser, **Import Update** from the archive (saves backed up, folder renamed), downloads watcher |
 | **Library** | Hover slideshow, To play shelf, Continue banner, sharper banners, statistics, What to play tonight? |
 | **Ren'Py** | Console, **cheat sheet**, **in-game cheat menu (Shift+C)**, gallery unlock, rollback always allowed, shared preferences, **hands-free reading (Shift+H)**, **film mode (Shift+F)**, **picture styles (Shift+S)**, **3D window with the webcam (Shift+W)**, **What went wrong?** after a crash, mod installer |
+| **Other engines** | **Change a number**: money, points or energy of a running Unity, Unreal, RPG Maker or Godot game |
 | **HD & 60 fps** | HD pictures for Ren'Py 8.4+ games made for a smaller screen, animations at twice the frame rate (RIFE), Undo |
 | **3D & living pictures** | Depth computed by your graphics card: subtle "living" pictures, or 3D side by side for VR (Half SBS), **Shift+P** in game |
 | **Connected toy** | Intiface Central: Ren'Py animation sync from scripts generated from the animations themselves, rumble, sound mode, strokers, patterns, safety stops |

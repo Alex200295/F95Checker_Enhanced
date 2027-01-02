@@ -11,7 +11,7 @@ Sommaire :
 [3. Library tools](#3-library-tools-et-réglages) ·
 [4. Mises à jour](#4-mises-à-jour) ·
 [5. Onglet Status](#5-longlet-status) ·
-[6. Outils Ren'Py](#6-outils-renpy) ·
+[6. Triche et outils](#6-triche-et-outils) ·
 [7. HD & 60 fps](#7-hd--60-fps) ·
 [8. 3D & images vivantes](#8-3d--images-vivantes) ·
 [9. Bibliothèque](#9-bibliothèque) ·
@@ -114,7 +114,23 @@ dernière erreur, jouet).
 
 ![Onglet Status](images/status-tab.png)
 
-## 6. Outils Ren'Py
+## 6. Triche et outils
+
+### Jeux qui ne sont pas faits avec Ren'Py
+
+**Change a number** (clic droit, ou fiche du jeu) : argent, points, énergie... dans les jeux Unity, Unreal, RPG Maker ou Godot.
+
+1. Lance le jeu, **sauvegarde**, et va là où le nombre est affiché. Dans F95Checker : clic droit → *Change a number*, tape-le
+   comme le jeu l'affiche, **Search**.
+2. Retourne en jeu, fais-le changer (dépense ou gagne un peu), puis tape le nouveau : **Search again**. Recommence s'il
+   reste beaucoup d'endroits.
+3. Tape le nombre que tu veux : **Change**. *Keep it* le réécrit en permanence (une énergie qui ne baisse plus).
+
+Seule la mémoire du jeu en cours change : refais la recherche à chaque lancement. Certains jeux n'affichent le nouveau nombre
+qu'au changement suivant. Quelques-uns cachent ou codent leurs nombres : rien n'est trouvé alors. 0, 1 ou 100 sont partout :
+fais-les changer d'abord.
+
+### Jeux Ren'Py
 
 Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retirent tous.
 
@@ -135,7 +151,7 @@ Ils n'ajoutent que de petits fichiers dans le dossier `game` du jeu, et se retir
   lui-même), et ce que la dernière mise à jour a ajouté : répliques, mots, temps de lecture, scènes, et la save d'où
   reprendre. En jeu, une notice montre où commence le nouveau contenu (Settings → *New content notice*).
 - **Keys in this game** (clic droit) : les touches que F95Checker a ajoutées à ce jeu. Jeux Ren'Py seulement : rien ne peut
-  s'ajouter de cette façon aux jeux Unity, Unreal ou RPG Maker (*Ren'Py only* dans la colonne Cheats).
+  s'ajouter de cette façon aux jeux Unity, Unreal ou RPG Maker. Pour eux, voir *Change a number* plus haut.
 - **Walkthrough** (jeux avec les cheats activés) : ce que change chaque choix (points, drapeaux, route), lu dans les
   scripts. *Passive* l'affiche après ton choix, *Hints* à côté de chaque choix (Settings → *Walkthrough*). Retiré avec
   les cheats.

@@ -2,6 +2,15 @@
 
 **[English](../CHANGELOG.md)** · [README](../README.fr.md) · [Guide d'utilisation](GUIDE_UTILISATEUR.md)
 
+## 11.2.1.15
+
+### Ajouté :
+- **Change a number** (clic droit, pour les jeux qui ne sont pas faits avec Ren'Py : Unity, Unreal, RPG Maker, Godot...) : argent, points, énergie. Pendant que le jeu tourne, tape le nombre affiché, fais-le changer en jeu, tape le nouveau : F95Checker trouve où le jeu le garde. Tape ensuite celui que tu veux
+  - *Keep it* le réécrit en permanence, jusqu'à la fermeture du jeu : une énergie ou un temps qui ne baisse plus
+  - *Put the old number back* remet l'ancien, *One search back* revient d'une recherche après une faute de frappe
+  - Aucun fichier du jeu n'est modifié. Windows et Linux
+- La colonne Cheats, l'onglet Status et *Keys in this game* y renvoient pour ces jeux
+
 ## 11.2.1.14
 
 ### Corrigé :

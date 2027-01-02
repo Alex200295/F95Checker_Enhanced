@@ -40,6 +40,7 @@ besoin l'indiquent).
 | **Mises à jour** | Liste **Updates to do** avec le changelog depuis ta version, **Download** dans ton navigateur, **Import Update** depuis l'archive (sauvegardes copiées, dossier renommé), surveillance des téléchargements |
 | **Bibliothèque** | Diaporama au survol, étagère *To play*, bandeau *Continue*, bannières plus nettes, statistiques, *What to play tonight?* |
 | **Ren'Py** | Console, **fiche de triche**, **menu de triche en jeu (Maj+C)**, galerie débloquée, retour arrière toujours permis, préférences communes, **lecture mains libres (Maj+H)**, **mode film (Maj+F)**, **styles d'image (Maj+S)**, **fenêtre 3D à la webcam (Maj+W)**, **What went wrong?** après un plantage, installation de mods |
+| **Autres moteurs** | **Change a number** : argent, points ou énergie d'un jeu Unity, Unreal, RPG Maker ou Godot en cours |
 | **HD & 60 fps** | Images HD pour les jeux Ren'Py 8.4+ faits pour un écran plus petit, animations à deux fois plus d'images par seconde (RIFE), annulable |
 | **3D & images vivantes** | Profondeur calculée par ta carte graphique : images « vivantes » discrètes, ou 3D côte à côte pour la VR (Half SBS), **Maj+P** en jeu |
 | **Jouet connecté** | Intiface Central : synchro des animations Ren'Py à partir de scripts générés depuis les animations elles-mêmes, vibrations manette, mode son, va-et-vient, motifs, arrêts de sécurité |

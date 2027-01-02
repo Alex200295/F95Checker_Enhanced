@@ -1,3 +1,12 @@
+## 11.2.1.15
+
+### Added:
+- **Change a number** (right click, for games that are not made with Ren'Py: Unity, Unreal, RPG Maker, Godot...): money, points, energy. While the game runs, type the number on the screen, make it change in the game, type the new one: F95Checker finds where the game keeps it. Then type the one you want
+  - *Keep it* writes it again all the time, until the game closes: energy or time that never goes down
+  - *Put the old number back*, *One search back* after a typing mistake
+  - None of the files of the game is changed. Windows and Linux
+- The Cheats column, the Status tab and *Keys in this game* point to it for these games
+
 ## 11.2.1.14
 
 ### Fixed:
