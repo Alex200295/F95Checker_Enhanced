@@ -81,6 +81,12 @@ jobs:
         run: |
           python -m pip install -U -r ./requirements.txt
 
+      # "Change a number" talks to Windows itself: tried here on a real program. If it fails, nothing is published
+      - name: "Try the number search (Windows)"
+        if: "runner.os == 'Windows'"
+        run: |
+          python ./modules/memscan.py --selftest
+
       - name: "Mark as release"
         if: "env.RELEASE == 'true'"
         run: |
